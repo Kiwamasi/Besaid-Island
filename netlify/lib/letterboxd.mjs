@@ -101,7 +101,15 @@ function readDescription(html) {
   return { poster: poster && decode(poster), spoilers, text };
 }
 
-// The feed's entries, newest first, as { guid, kind, url, title, year, rating, liked,
+// The film's own page from a diary entry's or review's link, which is the member's page
+// for it: letterboxd.com/<member>/film/<slug>/ (with /1/, /2/… after it for rewatches)
+// becomes letterboxd.com/film/<slug>/. Anything else (a list) keeps its own link.
+function filmPage(url) {
+  const slug = url.match(/^https?:\/\/(?:www\.)?letterboxd\.com\/[^/]+\/film\/([^/]+)\//)?.[1];
+  return slug ? `https://letterboxd.com/film/${slug}/` : url;
+}
+
+// The feed's entries, newest first, as { guid, kind, url, filmUrl, title, year, rating, liked,
 // rewatch, watched, publishedAt, creator, poster, spoilers, review }. kind is 'review',
 // 'watch' (logged without a review) or 'list'.
 function parseFeed(xml) {
@@ -114,6 +122,7 @@ function parseFeed(xml) {
       guid,
       kind,
       url: tag(item, 'link').trim(),
+      filmUrl: filmPage(tag(item, 'link').trim()),
       title: tag(item, 'letterboxd:filmTitle').trim() || tag(item, 'title').trim(),
       year: tag(item, 'letterboxd:filmYear').trim(),
       rating: rating > 0 ? rating : null,
@@ -202,7 +211,8 @@ function embedFor(entry) {
     color: EMBED_COLOR,
     author: { name: `${name} ${entry.kind === 'review' ? 'reviewed' : 'watched'}`, url: `https://letterboxd.com/${username}/` },
     title: entry.year ? `${entry.title} (${entry.year})` : entry.title,
-    url: entry.url,
+    // The film itself; "Read the full review" below links the review.
+    url: entry.filmUrl || entry.url,
     ...(description ? { description } : {}),
     ...(entry.poster ? { thumbnail: { url: entry.poster } } : {}),
     footer: { text: Number.isFinite(watched) ? `Letterboxd · Watched ${watchedFormat.format(watched)}` : 'Letterboxd' },
@@ -413,10 +423,12 @@ export async function readLetterboxdFeed(store) {
 // The panel's preview: the message the bot would send for that feed entry (guid), built
 // by the same messageFor as the real post, with the bot's name and avatar from Discord.
 // The feed is read again here rather than taking the entry from the page, so what's
-// shown is built from Letterboxd's own data, as the real post is.
-export async function previewLetterboxd(store, guid) {
+// shown is built from Letterboxd's own data, as the real post is. draft is settings typed
+// on the panel but not saved yet (only message for now), checked as a save would check
+// them, so the preview shows the post those settings would make.
+export async function previewLetterboxd(store, guid, draft = {}) {
   if (!discordConfigured()) throw new Error("The Discord bot isn't set up on Netlify");
-  const settings = await readSettings(store);
+  const settings = cleanSettings({ message: draft.message }, await readSettings(store));
   const [{ entries }, log, me] = await Promise.all([readFeedsForPanel(settings), readLog(store), discord('GET', '/users/@me')]);
   const logged = new Set(log.map(each => each.guid));
   const entry = guid

@@ -35,6 +35,12 @@
     return label;
   }
 
+  // A form field that spans both of the settings' columns.
+  function wide(element) {
+    element.classList.add('is-wide');
+    return element;
+  }
+
   function link(text, href, className) {
     const anchor = html('a', className, text);
     anchor.href = href;
@@ -198,7 +204,7 @@
     const head = html('div', 'bot-head');
     head.append(badge, summary, actions);
     const error = html('p', 'bot-error');
-    const logTitle = html('div', 'bot-field-name bot-log-title');
+    const logTitle = html('div', 'letterboxd-heading');
     const logBox = html('div', 'bot-log');
     logBox.setAttribute('aria-label', 'Letterboxd posts');
 
@@ -216,21 +222,24 @@
       error.textContent = status?.lastError ? `${timeFormat.format(status.lastError.at)}: ${status.lastError.message}` : '';
       logTitle.textContent = logTotal > log.length ? `Posted (${logTotal}, newest ${log.length} shown)` : `Posted (${logTotal})`;
       logBox.replaceChildren(...(log.length
-        ? log.map(entry => {
-          const line = html('div', 'bot-log-line');
-          const text = html('span');
-          // Whose it was, once there's more than one account.
-          if (entry.user && (settings.usernames || []).length > 1) text.append(`${entry.user}: `);
-          text.append(link(entry.title, entry.url), entry.rating ? ` ${stars(entry.rating)}` : '');
-          const remove = html('button', 'bot-log-remove', '✕');
-          remove.type = 'button';
-          remove.title = 'Take out of the log, so it’s posted again at the next check';
-          remove.setAttribute('aria-label', `Take ${entry.title} out of the log`);
-          remove.addEventListener('click', () => removeEntry(entry, remove));
-          line.append(html('time', 'bot-log-time', dayFormat.format(entry.at)), text, remove);
-          return line;
-        })
+        ? log.map(logLine)
         : [html('div', 'bot-log-line bot-log-empty', 'Nothing posted yet. Every post is kept here, and nothing in it is posted again.')]));
+    }
+
+    // One line of the posted log, with ✕ to take it out (here and in the blob status).
+    function logLine(entry) {
+      const line = html('div', 'bot-log-line');
+      const text = html('span');
+      // Whose it was, once there's more than one account.
+      if (entry.user && (settings.usernames || []).length > 1) text.append(`${entry.user}: `);
+      text.append(link(entry.title, entry.url), entry.rating ? ` ${stars(entry.rating)}` : '');
+      const remove = html('button', 'bot-log-remove', '✕');
+      remove.type = 'button';
+      remove.title = 'Take out of the log, so it’s posted again at the next check';
+      remove.setAttribute('aria-label', `Take ${entry.title} out of the log`);
+      remove.addEventListener('click', () => removeEntry(entry, remove));
+      line.append(html('time', 'bot-log-time', dayFormat.format(entry.at)), text, remove);
+      return line;
     }
 
     // ---------- Settings ----------
@@ -273,7 +282,7 @@
     form.append(
       field('Letterboxd usernames', usernames, 'As in letterboxd.com/username. For more than one, separate them with commas (up to 10). Each account’s public RSS feed is read, and an account you add starts with its next entry: what’s already in its feed isn’t posted.'),
       field('Channel ID', channelId, 'Right-click the channel in Discord → Copy Channel ID (with Developer Mode on). The bot needs View Channel, Send Messages and Embed Links there: if it joined the server before these posts were added, open "Invite to a server" again for that server.'),
-      field('Message with each post', messageText, 'Sent above every film’s embed, with Discord formatting (**bold**, *italic*). Mentions show but don’t ping anyone. Up to 1000 characters.'),
+      wide(field('Message with each post', messageText, 'Sent above every film’s embed, with Discord formatting (**bold**, *italic*). Mentions show but don’t ping anyone. Up to 1000 characters.')),
       field('Check the feed every (minutes)', minutes, '1 to 1440. A new entry posts at the next check after it shows up in the feed.'),
       watchesLabel,
       saveRow
@@ -309,30 +318,45 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
 
     // ---------- Blob status ----------
 
-    // The settings, status and log blobs exactly as stored (?letterboxd=blobs), loaded
-    // when ticked and again after every change on the panel.
+    // The blobs as stored (?letterboxd=blobs), loaded when ticked and again after every
+    // change on the panel: every film in the posted log (not just the newest the panel
+    // shows), each with ✕ to take it out so it's posted again, then the raw settings,
+    // status and log.
     const blobsLabel = html('label', 'bot-check');
     const blobsToggle = html('input');
     blobsToggle.type = 'checkbox';
     blobsLabel.append(blobsToggle, html('span', '', 'Show current blob status'));
-    const blobsOutput = html('pre', 'bot-log letterboxd-blobs-output');
-    blobsOutput.hidden = true;
+    const blobsLogTitle = html('div', 'letterboxd-heading');
+    const blobsLog = html('div', 'bot-log letterboxd-blobs-log');
+    const blobsRaw = html('pre', 'bot-log letterboxd-blobs-output');
+    const blobsRawBox = html('details', 'letterboxd-blobs-raw');
+    blobsRawBox.append(html('summary', '', 'Raw blobs (settings, status and log)'), blobsRaw);
+    const blobsContent = html('div', 'letterboxd-blobs-content');
+    blobsContent.hidden = true;
+    blobsContent.append(blobsLogTitle, blobsLog, blobsRawBox);
     const blobsBox = html('div', 'letterboxd-blobs');
-    blobsBox.append(blobsLabel, blobsOutput);
+    blobsBox.append(blobsLabel, blobsContent);
     let blobsVersion = 0;
     async function loadBlobs() {
       const shownVersion = ++blobsVersion;
-      blobsOutput.textContent = blobsOutput.textContent || 'Loading…';
+      if (!blobsRaw.textContent) blobsLogTitle.textContent = 'Loading…';
       try {
         const blobs = await request('GET', null, '?letterboxd=blobs');
-        if (shownVersion === blobsVersion) blobsOutput.textContent = JSON.stringify(blobs, null, 2);
+        if (shownVersion !== blobsVersion) return;
+        const all = Array.isArray(blobs['letterboxd-log']) ? blobs['letterboxd-log'] : [];
+        blobsLogTitle.textContent = `Every film in the posted log (${all.length})`;
+        blobsLog.replaceChildren(...(all.length
+          ? all.map(logLine)
+          : [html('div', 'bot-log-line bot-log-empty', 'The log is empty.')]));
+        blobsRaw.textContent = JSON.stringify(blobs, null, 2);
       } catch (failure) {
-        if (shownVersion === blobsVersion) blobsOutput.textContent = `Could not load: ${failure.message}`;
+        if (shownVersion === blobsVersion) blobsLogTitle.textContent = `Could not load: ${failure.message}`;
       }
     }
     blobsToggle.addEventListener('change', () => {
-      blobsOutput.hidden = !blobsToggle.checked;
-      blobsOutput.textContent = '';
+      blobsContent.hidden = !blobsToggle.checked;
+      blobsRaw.textContent = '';
+      blobsLog.replaceChildren();
       if (blobsToggle.checked) loadBlobs();
     });
 
@@ -343,6 +367,8 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
         settings = (await request('POST', { action: 'letterboxd-settings', settings: changes })).settings;
         saveNote.textContent = settings.enabled ? 'Saved. Checked within a minute.' : 'Saved.';
         await refresh();
+        // The preview's "not saved yet" note no longer applies.
+        if (previewed) previewEntry(previewed, true);
       } catch (failure) {
         saveNote.textContent = failure.message;
       } finally {
@@ -371,17 +397,20 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
 
     // ---------- Preview: steps, the feed, the post ----------
 
-    const previewPane = html('div', 'letterboxd-preview');
-    previewPane.hidden = true;
+    const previewPane = html('section', 'letterboxd-preview');
+    const previewEmpty = html('p', 'letterboxd-empty', 'Press Preview to read the feeds and see the next post exactly as it will look in Discord.');
     const steps = html('ol', 'letterboxd-steps');
     steps.setAttribute('aria-live', 'polite');
     const feedTitle = html('div', 'bot-field-name');
     const feedList = html('ul', 'letterboxd-feed');
-    const feedSection = html('div', 'letterboxd-feed-section');
-    feedSection.hidden = true;
-    feedSection.append(feedTitle, feedList);
+    feedTitle.className = 'letterboxd-heading';
+    feedTitle.textContent = 'In the feed now';
+    const feedNote = html('p', 'letterboxd-empty', 'Every entry in the feeds appears here after Preview, marked new, old, posted or skipped.');
+    const feedSection = html('section', 'letterboxd-feed-section');
+    feedList.hidden = true;
+    feedSection.append(feedTitle, feedNote, feedList);
     const messageBox = html('div', 'letterboxd-message');
-    previewPane.append(html('div', 'bot-field-name', 'Preview'), steps, messageBox, feedSection);
+    previewPane.append(html('div', 'letterboxd-heading', 'Preview'), previewEmpty, steps, messageBox);
 
     // A line in the steps list; answers with done(text) and fail(text) to finish it.
     function step(text) {
@@ -405,7 +434,11 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
 
     function showFeed(selected) {
       const counts = Object.keys(STATE_LABELS).map(state => [state, feed.filter(entry => entry.state === state).length]);
-      feedTitle.textContent = `In the feed now (${feed.length}): ${counts.filter(([, count]) => count).map(([state, count]) => `${count} ${STATE_LABELS[state].toLowerCase()}`).join(', ')}. Click one to preview it.`;
+      feedTitle.textContent = `In the feed now (${feed.length})`;
+      feedNote.textContent = feed.length
+        ? `${counts.filter(([, count]) => count).map(([state, count]) => `${count} ${STATE_LABELS[state].toLowerCase()}`).join(', ')}. Click one to preview it.`
+        : 'The feeds are empty.';
+      feedList.hidden = !feed.length;
       feedList.replaceChildren(...feed.map(entry => {
         const row = html('li');
         const button = html('button', `letterboxd-entry${entry.guid === selected ? ' is-selected' : ''}`);
@@ -432,15 +465,26 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
       }));
     }
 
-    async function previewEntry(entry) {
+    // The entry being previewed, so typing in the message box can build it again.
+    let previewed = null;
+
+    // Built on the server by the same code as the real post, with the message box's
+    // text as it is now (saved or not). rebuild is a rebuild after typing: no new step,
+    // and the old post stays up until the new one arrives.
+    async function previewEntry(entry, rebuild = false) {
       const shown = ++previewVersion;
-      showFeed(entry.guid);
-      messageBox.replaceChildren();
-      const building = step(`Building the post for "${entry.title}" and asking Discord for the bot's name and avatar…`);
+      previewed = entry;
+      const draft = messageText.value;
+      if (!rebuild) {
+        showFeed(entry.guid);
+        messageBox.replaceChildren();
+      }
+      const building = rebuild ? null : step(`Building the post for "${entry.title}" and asking Discord for the bot's name and avatar…`);
       try {
-        const preview = await request('GET', null, `?letterboxd=preview&guid=${encodeURIComponent(entry.guid)}`);
+        const preview = await request('GET', null, `?letterboxd=preview&guid=${encodeURIComponent(entry.guid)}&message=${encodeURIComponent(draft)}`);
         if (shown !== previewVersion) return;
-        building.done(`Built the post for "${preview.film}", exactly as the bot sends it`);
+        building?.done(`Built the post for "${preview.film}", exactly as the bot sends it`);
+        const unsaved = draft.trim() !== (settings.message || '');
         messageBox.replaceChildren(
           html('p', 'bot-field-hint', {
             new: 'This is posted at the next check.',
@@ -448,20 +492,32 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
             old: 'This was in the feed before the posts were turned on, so it won’t be posted: shown as an example.',
             skipped: `${entry.reason}: shown as it would look.`
           }[entry.state] || ''),
+          ...(unsaved ? [html('p', 'bot-field-hint letterboxd-unsaved', 'Shown with the message as typed, which isn’t saved yet: press Save for the bot to use it.')] : []),
           renderPreview(preview)
         );
       } catch (failure) {
-        if (shown === previewVersion) building.fail(`Couldn't build the post: ${failure.message}`);
+        if (shown !== previewVersion) return;
+        if (building) building.fail(`Couldn't build the post: ${failure.message}`);
+        else messageBox.prepend(html('p', 'bot-error', `Couldn't rebuild the post: ${failure.message}`));
       }
     }
+
+    // Typing in the message box rebuilds the post shown, once typing pauses.
+    let rebuildTimer = null;
+    messageText.addEventListener('input', () => {
+      if (!previewed) return;
+      clearTimeout(rebuildTimer);
+      rebuildTimer = setTimeout(() => previewEntry(previewed, true), 700);
+    });
 
     async function runPreview() {
       previewVersion++;
       previewButton.disabled = true;
-      previewPane.hidden = false;
+      previewEmpty.hidden = true;
       steps.replaceChildren();
       messageBox.replaceChildren();
-      feedSection.hidden = true;
+      feedNote.textContent = 'Reading…';
+      feedList.hidden = true;
       const names = settings.usernames || [];
       const reading = step(names.length === 1
         ? `Reading the RSS feed at letterboxd.com/${names[0]}/rss/…`
@@ -473,7 +529,6 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
         reading.done(`Read ${names.length === 1 ? 'the feed' : 'the feeds'}: ${feed.length} ${feed.length === 1 ? 'entry' : 'entries'}, ${fresh} new`);
         // The others were read, so these are noted and the preview carries on.
         for (const { user, message } of answer.failed || []) step(`Reading ${user}’s feed…`).fail(`Couldn't read ${user}’s feed: ${message}`);
-        feedSection.hidden = false;
         // The next one the check would post (the oldest new one), else the newest
         // that could be posted, else the newest entry of all.
         const pick = feed.filter(entry => entry.state === 'new').at(-1)
@@ -498,10 +553,14 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
     previewButton.addEventListener('click', runPreview);
 
     showStatus();
-    const side = html('div', 'letterboxd-side');
-    side.append(logTitle, logBox, form);
+    // Settings and the posted log side by side, then the preview and the feed list
+    // (css/profile.css lays them out, stacking them on narrow screens).
+    const settingsSection = html('section', 'letterboxd-settings');
+    settingsSection.append(html('div', 'letterboxd-heading', 'Settings'), form);
+    const postedSection = html('section', 'letterboxd-posted');
+    postedSection.append(logTitle, logBox);
     const grid = html('div', 'letterboxd-grid');
-    grid.append(side, previewPane);
+    grid.append(settingsSection, postedSection, previewPane, feedSection);
     container.replaceChildren(head, error, grid, blobsBox);
   }
 

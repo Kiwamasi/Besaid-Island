@@ -873,7 +873,8 @@ export default async (request, context) => {
 
       // ?letterboxd: the Letterboxd posts' settings, status and posted log, for the admin
       // panel. ?letterboxd=feed: the RSS feed's entries and what the bot makes of each.
-      // ?letterboxd=preview&guid=…: the message the post for that entry would send. Both
+      // ?letterboxd=preview&guid=…[&message=…]: the message the post for that entry would
+      // send (with the message text given, saved or not). Both
       // ask Letterboxd (and the preview Discord), so only when the panel's Preview is pressed.
       // ?letterboxd=blobs: the settings, status and log blobs as stored.
       if (params.has('letterboxd')) {
@@ -888,7 +889,9 @@ export default async (request, context) => {
         }
         if (params.get('letterboxd') === 'preview') {
           try {
-            return respond(request, 200, await previewLetterboxd(statsStore(), params.get('guid') || null));
+            // &message=: the panel's message box, saved or not, so the preview shows it.
+            const draft = params.has('message') ? { message: params.get('message') } : {};
+            return respond(request, 200, await previewLetterboxd(statsStore(), params.get('guid') || null, draft));
           } catch (error) {
             return respond(request, 502, { error: error.message });
           }

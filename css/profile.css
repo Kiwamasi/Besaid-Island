@@ -1079,28 +1079,100 @@
 }
 
 /* ---------- Letterboxd posts (js/letterboxd-bot.js) ---------- */
-/* Full width below the columns: settings and the posted log on the left, the preview
-   (steps, the post, the feed list) on the right; stacked below 1000px. */
+/* Full width below the columns, in two rows: the settings (their fields in two columns)
+   beside the posted log, then the preview beside the feed list. The log and the feed
+   list stretch to the height of what's beside them and scroll inside it. One column
+   below 1000px, and the settings' fields in one column below 640px. */
 
 .letterboxd-grid {
   display: grid;
-  grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
-  gap: 1.5rem;
-  align-items: start;
-  margin-top: 0.4rem;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  grid-template-areas:
+    "settings posted"
+    "preview feed";
+  gap: 1.6rem 1.75rem;
+  margin-top: 0.9rem;
+}
+
+.letterboxd-settings { grid-area: settings; }
+.letterboxd-posted { grid-area: posted; }
+.letterboxd-preview { grid-area: preview; }
+.letterboxd-feed-section { grid-area: feed; }
+
+.letterboxd-settings,
+.letterboxd-posted,
+.letterboxd-preview,
+.letterboxd-feed-section {
+  min-width: 0;
+}
+
+.letterboxd-posted,
+.letterboxd-feed-section {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A zero basis, so the list takes the row's height rather than setting it. */
+.letterboxd-posted .bot-log,
+.letterboxd-feed {
+  flex: 1 1 0;
+  min-height: 12rem;
+  max-height: none;
+}
+
+.letterboxd-heading {
+  margin-bottom: 0.45rem;
+  border-bottom: 1px solid var(--site-line);
+  padding-bottom: 0.3rem;
+  color: var(--site-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.letterboxd-empty {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: 0.78rem;
+}
+
+.letterboxd-empty[hidden],
+.letterboxd-feed[hidden] {
+  display: none;
+}
+
+.letterboxd-bot .bot-form {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.9rem 1.25rem;
+  max-width: none;
+  margin-top: 0;
+}
+
+.letterboxd-bot .bot-form > .is-wide,
+.letterboxd-bot .bot-form > .bot-save {
+  grid-column: 1 / -1;
+}
+
+/* The checkbox sits level with the minutes box beside it. */
+.letterboxd-bot .bot-form > .bot-check {
+  align-self: center;
+  margin-top: 0;
+}
+
+.letterboxd-bot .bot-save {
+  margin-top: 0;
 }
 
 @media (max-width: 1000px) {
-  .letterboxd-grid { grid-template-columns: minmax(0, 1fr); }
+  .letterboxd-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "settings" "posted" "preview" "feed";
+  }
+  .letterboxd-posted .bot-log,
+  .letterboxd-feed { flex: none; max-height: 22rem; min-height: 6rem; }
 }
 
-.letterboxd-preview {
-  margin-top: 0.7rem;
-}
-
-.letterboxd-preview[hidden],
-.letterboxd-feed-section[hidden] {
-  display: none;
+@media (max-width: 640px) {
+  .letterboxd-bot .bot-form { grid-template-columns: minmax(0, 1fr); }
 }
 
 .letterboxd-steps {
@@ -1160,13 +1232,8 @@
   max-width: 34rem;
 }
 
-.letterboxd-feed-section {
-  margin-top: 0.9rem;
-}
-
 .letterboxd-feed {
-  max-height: 22rem;
-  margin: 0.3rem 0 0;
+  margin: 0.4rem 0 0;
   padding: 0;
   overflow-y: auto;
   border: 1px solid var(--site-line);
@@ -1176,7 +1243,9 @@
 
 .letterboxd-entry {
   display: grid;
-  grid-template-columns: 4.6rem minmax(0, 1fr) auto;
+  /* The badge, then the title with its details and reason under it: the feed's column
+     is narrow, so details beside the title would cut it short. */
+  grid-template-columns: 4.6rem minmax(0, 1fr);
   gap: 0.1rem 0.6rem;
   align-items: baseline;
   width: 100%;
@@ -1212,9 +1281,9 @@
 }
 
 .letterboxd-entry-details {
+  grid-column: 2;
   color: var(--site-muted);
   font-size: 0.72rem;
-  white-space: nowrap;
 }
 
 .letterboxd-entry-reason {
@@ -1243,11 +1312,6 @@
 .letterboxd-state.is-posted {
   background: #00e054;
   color: #14181c;
-}
-
-@media (max-width: 560px) {
-  .letterboxd-entry { grid-template-columns: 4.6rem minmax(0, 1fr); }
-  .letterboxd-entry-details { grid-column: 2; }
 }
 
 /* The posted log's remove button (js/letterboxd-bot.js), pushed to the line's end. */
@@ -1286,8 +1350,11 @@
 }
 
 /* "Show current blob status": the raw blobs, full width under the panel. */
+/* Set apart from the preview above it. */
 .letterboxd-blobs {
-  margin-top: 0.9rem;
+  margin-top: 1.4rem;
+  border-top: 1px solid var(--site-line);
+  padding-top: 0.8rem;
 }
 
 .letterboxd-blobs-output {
@@ -1298,4 +1365,36 @@
 
 .letterboxd-blobs-output[hidden] {
   display: none;
+}
+
+.letterboxd-blobs-content {
+  margin-top: 0.8rem;
+}
+
+.letterboxd-blobs-content[hidden] {
+  display: none;
+}
+
+/* Every logged film, scrolling once it's long. */
+.letterboxd-blobs-log {
+  max-height: 24rem;
+}
+
+.letterboxd-blobs-raw {
+  margin-top: 0.8rem;
+}
+
+.letterboxd-blobs-raw summary {
+  color: var(--site-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.letterboxd-blobs-raw .letterboxd-blobs-output {
+  margin-top: 0.4rem;
+}
+
+/* The preview's note that it's showing a message that isn't saved yet. */
+.letterboxd-unsaved {
+  color: var(--site-accent);
 }

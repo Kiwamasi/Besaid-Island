@@ -365,7 +365,7 @@
           film: 'Perfect Days',
           posted: false,
           bot: { name: 'Besaid Bot', avatar: 'https://cdn.discordapp.com/embed/avatars/0.png' },
-          message: { content: 'New film logged! **Have a look**', allowed_mentions: { parse: [] }, embeds: [{
+          message: { ...(url.searchParams.get('message')?.trim() ? { content: url.searchParams.get('message').trim() } : {}), allowed_mentions: { parse: [] }, embeds: [{
             color: 0x00e054,
             author: { name: 'Kiwamari reviewed', url: 'https://letterboxd.com/' },
             title: 'Perfect Days (2023)',
@@ -382,7 +382,11 @@
         return json(200, {
           'letterboxd-settings': { enabled: true, usernames: ['kiwamari', 'a_friend'], channelId: '333333333333333333', includeWatches: false, checkMinutes: 10, message: 'New film logged!' },
           'letterboxd-status': { checkedAt: now - 240000, feeds: { kiwamari: { seededAt: now - 86400000, seen: ['letterboxd-review-2', 'letterboxd-review-1'] }, a_friend: { seededAt: now - 3600000, seen: [] } }, requeued: [], lastError: null },
-          'letterboxd-log': [{ guid: 'letterboxd-review-2', at: now - 3600000, user: 'kiwamari', title: 'Perfect Days (2023)', url: 'https://letterboxd.com/', rating: 4.5 }]
+          'letterboxd-log': [
+            { guid: 'letterboxd-review-2', at: now - 3600000, user: 'kiwamari', title: 'Perfect Days (2023)', url: 'https://letterboxd.com/', rating: 4.5 },
+            { guid: 'letterboxd-review-1', at: now - 90000000, user: 'a_friend', title: 'Godzilla Minus One (2023)', url: 'https://letterboxd.com/', rating: 4 },
+            { guid: 'letterboxd-watch-0', at: now - 900000000, user: 'kiwamari', title: 'Paddington 2 (2017)', url: 'https://letterboxd.com/', rating: null }
+          ]
         });
       }
       if (url.searchParams.has('letterboxd')) {
