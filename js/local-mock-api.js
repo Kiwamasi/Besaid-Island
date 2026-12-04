@@ -346,6 +346,9 @@
         return json(200, { configured: true, connected: true, playlists: true, speakers: mockSpeakers });
       }
       // Fake Letterboxd posts panel, feed and preview, for UI design only.
+      if (url.searchParams.get('letterboxd') === 'probe') {
+        return json(200, { checkedAt: Date.now(), results: [{ url: 'https://letterboxd.com/kiwamari/films/by/rated-date/', finalUrl: 'https://letterboxd.com/kiwamari/films/by/rated-date/', status: 200, ms: 420, contentType: 'text/html; charset=utf-8', server: 'cloudflare', cfRay: true, bytes: 180000, pageTitle: 'Mock films page', looksLikeChallenge: false, counts: { filmSlugs: 72, itemSlugs: 0, posterContainers: 72, gridItems: 0, ratedClasses: 72, likedMarks: 3 }, sample: '<li class="poster-container">…mock markup…</li>' }] });
+      }
       if (url.searchParams.get('letterboxd') === 'feed') {
         const day = 86400000;
         const entry = (guid, kind, title, year, rating, state, reason, ago, extra = {}) => ({

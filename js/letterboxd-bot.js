@@ -416,12 +416,46 @@
     }
     previewButton.addEventListener('click', runPreview);
 
+    // TEMPORARY: "Test ratings page" (?letterboxd=probe) shows what the Netlify function
+    // gets from the member's public films pages, as text to copy into a chat about it.
+    const probeButton = html('button', 'profile-button', 'Test ratings page');
+    probeButton.type = 'button';
+    actions.prepend(probeButton);
+    const probeBox = html('div', 'letterboxd-probe');
+    probeBox.hidden = true;
+    probeButton.addEventListener('click', async () => {
+      probeButton.disabled = true;
+      probeBox.hidden = false;
+      const output = html('pre', 'bot-log letterboxd-probe-output', 'Asking Netlify to fetch your films pages from Letterboxd…');
+      const copy = html('button', 'profile-button', 'Copy');
+      copy.type = 'button';
+      copy.hidden = true;
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(output.textContent);
+          copy.textContent = 'Copied';
+        } catch {
+          copy.textContent = 'Select the text and copy it';
+        }
+      });
+      probeBox.replaceChildren(html('div', 'bot-field-name', 'Ratings page test (temporary)'), output, copy);
+      try {
+        const result = await request('GET', null, '?letterboxd=probe');
+        output.textContent = JSON.stringify(result, null, 2);
+        copy.hidden = false;
+      } catch (failure) {
+        output.textContent = `The test failed: ${failure.message}`;
+      } finally {
+        probeButton.disabled = false;
+      }
+    });
+
     showStatus();
     const side = html('div', 'letterboxd-side');
     side.append(logTitle, logBox, form);
     const grid = html('div', 'letterboxd-grid');
     grid.append(side, previewPane);
-    container.replaceChildren(head, error, grid);
+    container.replaceChildren(head, error, probeBox, grid);
   }
 
   window.letterboxdBot = { show };

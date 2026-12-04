@@ -432,3 +432,61 @@ export async function runLetterboxd(store, now = Date.now()) {
   }
   await store.setJSON(STATUS_KEY, next);
 }
+
+// ---------- Ratings page test (temporary) ----------
+
+// TEMPORARY, for the panel's "Test ratings page": star ratings given without a diary
+// entry aren't in the RSS feed, so this checks whether the Netlify function can read the
+// member's public films pages instead (signed out, as any visitor), or whether
+// Cloudflare stops it. For each candidate address it answers with what came back, how
+// many films and ratings the HTML seems to hold, and a sample of the markup around the
+// first film, to write a real parser from. Remove once that's decided.
+const PROBE_PATHS = ['films/by/rated-date/', 'films/ratings/', 'films/'];
+const PROBE_SAMPLE = 2500;
+
+export async function probeRatingsPages(store) {
+  const settings = await readSettings(store);
+  if (!settings.username) throw new Error('Save your Letterboxd username first');
+  const results = [];
+  for (const path of PROBE_PATHS) {
+    const url = `https://letterboxd.com/${encodeURIComponent(settings.username)}/${path}`;
+    const started = Date.now();
+    recordCall(`Letterboxd GET /${settings.username}/${path}`);
+    try {
+      const response = await fetch(url, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; BesaidIsland/1.0; +https://kiwamasi.github.io/Besaid-Island/)',
+          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8'
+        },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+      const text = await response.text();
+      const count = pattern => (text.match(pattern) || []).length;
+      const first = text.search(/data-(?:film|item)-slug=|class="[^"]*(?:poster-container|griditem|film-poster)/);
+      results.push({
+        url,
+        finalUrl: response.url,
+        status: response.status,
+        ms: Date.now() - started,
+        contentType: response.headers.get('content-type'),
+        server: response.headers.get('server'),
+        cfRay: Boolean(response.headers.get('cf-ray')),
+        bytes: text.length,
+        pageTitle: text.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.trim() || null,
+        looksLikeChallenge: /challenge-platform|cf-chl|Just a moment|Attention Required/i.test(text),
+        counts: {
+          filmSlugs: count(/data-film-slug=/g),
+          itemSlugs: count(/data-item-slug=/g),
+          posterContainers: count(/poster-container/g),
+          gridItems: count(/griditem/g),
+          ratedClasses: count(/\brated-\d+\b/g),
+          likedMarks: count(/icon-liked|-liked\b/g)
+        },
+        sample: first >= 0 ? text.slice(Math.max(0, first - 300), first - 300 + PROBE_SAMPLE) : text.slice(0, 1500)
+      });
+    } catch (error) {
+      results.push({ url, error: error.message, ms: Date.now() - started });
+    }
+  }
+  return { checkedAt: Date.now(), results };
+}

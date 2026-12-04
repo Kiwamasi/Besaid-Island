@@ -1249,3 +1249,19 @@
   .letterboxd-entry { grid-template-columns: 4.6rem minmax(0, 1fr); }
   .letterboxd-entry-details { grid-column: 2; }
 }
+
+/* TEMPORARY: the ratings page test's output (js/letterboxd-bot.js). */
+.letterboxd-probe {
+  margin-top: 0.7rem;
+}
+
+.letterboxd-probe[hidden] {
+  display: none;
+}
+
+.letterboxd-probe-output {
+  max-height: 24rem;
+  margin-bottom: 0.4rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
