@@ -36,8 +36,10 @@ const SETTINGS_KEY = 'wattnick-settings';
 const STATUS_KEY = 'wattnick-status';
 const LOG_KEY = 'wattnick-log';
 const MAX_LOG = 50;
-// Manage Nicknames, the only permission the bot asks for when invited.
-const MANAGE_NICKNAMES = 1 << 27;
+// What the bot asks for when invited: Manage Nicknames for the nickname, and View
+// Channel, Send Messages and Embed Links for the Letterboxd posts (netlify/lib/letterboxd.mjs).
+// A server it joined before the posts were added needs the invite opened again to grant them.
+const BOT_PERMISSIONS = (1 << 27) + (1 << 10) + (1 << 11) + (1 << 14);
 // Discord nicknames are at most 32 characters; " 12.34kW ⚡" takes 10 of them.
 const MAX_NICK = 32;
 const MAX_NICK_BASE = MAX_NICK - 10;
@@ -65,7 +67,8 @@ function clientId() {
   }
 }
 
-async function discord(method, path, body) {
+// Also used by the Letterboxd posts (netlify/lib/letterboxd.mjs).
+export async function discord(method, path, body) {
   recordCall(`Discord ${method} ${path}`);
   const response = await fetch(`${DISCORD_API}${path}`, {
     method,
@@ -315,7 +318,7 @@ export async function readWattnickPanel(store) {
   return {
     configured: true,
     inviteUrl: id
-      ? `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot&permissions=${MANAGE_NICKNAMES}`
+      ? `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot&permissions=${BOT_PERMISSIONS}`
       : null,
     settings,
     status,

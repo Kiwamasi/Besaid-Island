@@ -22,6 +22,7 @@ const energyRefresh = document.getElementById('energyRefresh');
 const energyChart = document.getElementById('energyChart');
 const energyLiveBox = document.getElementById('energyLive');
 const discordBotBox = document.getElementById('discordBot');
+const letterboxdBotBox = document.getElementById('letterboxdBot');
 let requestedOwner = null;
 let profile = null;
 let loadVersion = 0;
@@ -170,6 +171,7 @@ function showAdminPanel() {
     });
     loadEnergy();
     window.discordBot.show(discordBotBox, account.request);
+    window.letterboxdBot.show(letterboxdBotBox, account.request);
     liveToday = null;
     window.energyLive.start(energyLiveBox, {
       load: () => account.request('GET', null, '?energy-live'),

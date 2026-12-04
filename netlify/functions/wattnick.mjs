@@ -1,14 +1,16 @@
-// Runs once a minute on Netlify's schedule (it can't be called from a browser). Four
+// Runs once a minute on Netlify's schedule (it can't be called from a browser). Five
 // separate jobs, in order:
 //   1. reads the Octopus Home Mini for the profile's live view (readLiveEnergy), always
 //   2. updates the Discord nickname bot with that reading, if it's on (netlify/lib/wattnick.mjs)
-//   3. when due, the live view's longer history (updateEnergyHistory)
-//   4. when due, the 10-second archive (archiveTenSeconds): a day at a time, weekly
-// 3 and 4 come last so they never hold up the nickname. While the admin panel's Debug
+//   3. when due, posts new Letterboxd reviews to Discord (netlify/lib/letterboxd.mjs)
+//   4. when due, the live view's longer history (updateEnergyHistory)
+//   5. when due, the 10-second archive (archiveTenSeconds): a day at a time, weekly
+// 4 and 5 come last so they never hold up the nickname. While the admin panel's Debug
 // is on, the run's calls are saved for its debug log (netlify/lib/debug-log.mjs).
 import { getStore } from '@netlify/blobs';
 import { recordedStore, saveJobLog, startRecording, takeRecording } from '../lib/debug-log.mjs';
 import { archiveTenSeconds, octopusConfigured, readLiveEnergy, updateEnergyHistory } from '../lib/octopus.mjs';
+import { runLetterboxd } from '../lib/letterboxd.mjs';
 import { runWattnick } from '../lib/wattnick.mjs';
 
 // The same store as netlify/functions/backlog.mjs's statsStore().
@@ -40,6 +42,12 @@ export default async () => {
     await runWattnick(store, live, readError, now);
   } catch (error) {
     console.error('wattnick run failed', error);
+  }
+
+  try {
+    await runLetterboxd(store, now);
+  } catch (error) {
+    console.error('Letterboxd run failed', error);
   }
 
   // Only when readLiveEnergy says they're due, so the other runs don't read the store

@@ -345,6 +345,40 @@
         }
         return json(200, { configured: true, connected: true, playlists: true, speakers: mockSpeakers });
       }
+      // Fake Letterboxd posts panel and preview, for UI design only.
+      if (url.searchParams.get('letterboxd') === 'preview') {
+        return json(200, {
+          film: 'Perfect Days',
+          posted: false,
+          bot: { name: 'Besaid Bot', avatar: 'https://cdn.discordapp.com/embed/avatars/0.png' },
+          message: { allowed_mentions: { parse: [] }, embeds: [{
+            color: 0x00e054,
+            author: { name: 'Kiwamari reviewed', url: 'https://letterboxd.com/' },
+            title: 'Perfect Days (2023)',
+            url: 'https://letterboxd.com/',
+            description: '★★★★½ · ♥ · Rewatch\n\n*Contains spoilers*\n||A quiet film about routine \\*and\\* small joys.\n\nThe ending stays with you.||',
+            thumbnail: { url: mockArt },
+            footer: { text: 'Letterboxd · Watched 3 Dec 2026' },
+            timestamp: new Date(Date.now() - 3600000).toISOString()
+          }] }
+        });
+      }
+      if (url.searchParams.has('letterboxd')) {
+        const now = Date.now();
+        return json(200, {
+          configured: true,
+          checkMinutes: 10,
+          settings: { enabled: true, username: 'kiwamari', channelId: '333333333333333333', includeWatches: false },
+          status: {
+            checkedAt: now - 240000, seededAt: now - 86400000, feedUser: 'kiwamari', lastError: null,
+          },
+          logTotal: 2,
+          log: [
+            { guid: 'letterboxd-review-2', at: now - 3600000, title: 'Perfect Days (2023)', url: 'https://letterboxd.com/', rating: 4.5 },
+            { guid: 'letterboxd-review-1', at: now - 90000000, title: 'Godzilla Minus One (2023)', url: 'https://letterboxd.com/', rating: 4 }
+          ]
+        });
+      }
       // Fake Discord bot panel, for UI design only.
       if (url.searchParams.has('wattnick')) {
         const now = Date.now();
@@ -521,6 +555,13 @@
       return json(200, { speakers: mockSpeakers });
     }
 
+    // Fake Letterboxd settings save and test post, for UI design only.
+    if (method === 'POST' && body?.action === 'letterboxd-settings') {
+      return json(200, { settings: { enabled: true, username: 'kiwamari', channelId: '333333333333333333', includeWatches: false, ...body.settings } });
+    }
+    if (method === 'POST' && body?.action === 'letterboxd-test') {
+      return json(200, { title: 'Perfect Days' });
+    }
     // Fake Discord bot settings save, for UI design only: echoes what was sent.
     if (method === 'POST' && body?.action === 'wattnick-settings') {
       return json(200, { settings: { enabled: true, nickBase: 'Kiwamari', appendToName: false, resetName: 'Alex', userId: '123456789012345678', guildIds: ['111111111111111111'], intervalMinutes: 1, restoreOnPause: true, ...body.settings } });
