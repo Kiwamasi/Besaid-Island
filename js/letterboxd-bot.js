@@ -1,8 +1,8 @@
 // The Letterboxd posts' controls, in the admin panel on Kiwamari's profile page
 // (js/profile.js), full width below the electricity and the Discord nickname bot. The
 // posting itself runs on Netlify (netlify/lib/letterboxd.mjs): the scheduled job checks
-// the Letterboxd RSS feed every few minutes and the same Discord bot posts each new
-// review to a channel. Here: the username and channel, on or paused, the log of
+// the Letterboxd RSS feeds every few minutes and the same Discord bot posts each new
+// review to a channel. Here: the usernames (one or more) and channel, on or paused, the log of
 // everything posted, a preview, and "Post newest now" to try it. The status is read when
 // the panel opens and after each change; it isn't polled, as it only changes every few
 // minutes.
@@ -144,7 +144,14 @@
       thumb.alt = '';
       card.append(thumb);
     }
-    body.append(header, card);
+    body.append(header);
+    // The message text (the panel's "Message with each post") sits above the embed.
+    if (message.content) {
+      const content = html('div', 'discord-content');
+      content.append(...markdown(message.content));
+      body.append(content);
+    }
+    body.append(card);
     box.append(avatar, body);
     return box;
   }
@@ -178,7 +185,6 @@
 
   function render(container, request, panel) {
     let { settings, status, log = [], logTotal = 0 } = panel;
-    const { checkMinutes } = panel;
     const badge = html('span', 'bot-badge');
     const summary = html('span', 'bot-summary');
     const toggle = html('button', 'profile-button');
@@ -202,7 +208,7 @@
       summary.textContent = !settings.enabled
         ? 'New reviews aren’t posted while paused'
         : [
-          `Checks every ${checkMinutes} minutes`,
+          settings.checkMinutes === 1 ? 'Checks every minute' : `Checks every ${settings.checkMinutes} minutes`,
           status?.checkedAt ? `last checked ${timeFormat.format(status.checkedAt)}` : 'first check within a minute',
           status?.checkedAt && status.seededAt === status.checkedAt ? 'existing reviews noted, new ones will post' : null
         ].filter(Boolean).join(' · ');
@@ -213,8 +219,15 @@
         ? log.map(entry => {
           const line = html('div', 'bot-log-line');
           const text = html('span');
+          // Whose it was, once there's more than one account.
+          if (entry.user && (settings.usernames || []).length > 1) text.append(`${entry.user}: `);
           text.append(link(entry.title, entry.url), entry.rating ? ` ${stars(entry.rating)}` : '');
-          line.append(html('time', 'bot-log-time', dayFormat.format(entry.at)), text);
+          const remove = html('button', 'bot-log-remove', '✕');
+          remove.type = 'button';
+          remove.title = 'Take out of the log, so it’s posted again at the next check';
+          remove.setAttribute('aria-label', `Take ${entry.title} out of the log`);
+          remove.addEventListener('click', () => removeEntry(entry, remove));
+          line.append(html('time', 'bot-log-time', dayFormat.format(entry.at)), text, remove);
           return line;
         })
         : [html('div', 'bot-log-line bot-log-empty', 'Nothing posted yet. Every post is kept here, and nothing in it is posted again.')]));
@@ -223,10 +236,11 @@
     // ---------- Settings ----------
 
     const form = html('form', 'bot-form');
-    const username = html('input');
-    username.value = settings.username;
-    username.placeholder = 'username';
-    username.autocomplete = 'off';
+    const usernames = html('input');
+    usernames.value = (settings.usernames || []).join(', ');
+    usernames.placeholder = 'username, another_username';
+    usernames.autocomplete = 'off';
+    usernames.spellcheck = false;
     const channelId = html('input');
     channelId.inputMode = 'numeric';
     channelId.value = settings.channelId;
@@ -236,6 +250,18 @@
     watches.type = 'checkbox';
     watches.checked = settings.includeWatches;
     watchesLabel.append(watches, html('span', '', 'Also post films logged without a review'));
+    const minutes = html('input');
+    minutes.type = 'number';
+    minutes.min = '1';
+    minutes.max = '1440';
+    minutes.step = '1';
+    minutes.inputMode = 'numeric';
+    minutes.value = String(settings.checkMinutes);
+    const messageText = html('textarea', 'bot-message');
+    messageText.rows = 3;
+    messageText.maxLength = 1000;
+    messageText.value = settings.message || '';
+    messageText.placeholder = 'Optional';
 
     const save = html('button', 'button-primary', 'Save');
     save.type = 'submit';
@@ -245,8 +271,10 @@
     saveRow.append(save, saveNote);
 
     form.append(
-      field('Letterboxd username', username, 'As in letterboxd.com/username. Its public RSS feed is read.'),
+      field('Letterboxd usernames', usernames, 'As in letterboxd.com/username. For more than one, separate them with commas (up to 10). Each account’s public RSS feed is read, and an account you add starts with its next entry: what’s already in its feed isn’t posted.'),
       field('Channel ID', channelId, 'Right-click the channel in Discord → Copy Channel ID (with Developer Mode on). The bot needs View Channel, Send Messages and Embed Links there: if it joined the server before these posts were added, open "Invite to a server" again for that server.'),
+      field('Message with each post', messageText, 'Sent above every film’s embed, with Discord formatting (**bold**, *italic*). Mentions show but don’t ping anyone. Up to 1000 characters.'),
+      field('Check the feed every (minutes)', minutes, '1 to 1440. A new entry posts at the next check after it shows up in the feed.'),
       watchesLabel,
       saveRow
     );
@@ -259,7 +287,54 @@
         // Keeps what it had.
       }
       showStatus();
+      if (blobsToggle.checked) loadBlobs();
     }
+
+    // The log's ✕: out of the log, and back to 'new' for the next check.
+    async function removeEntry(entry, button) {
+      if (!window.confirm(`Take "${entry.title}" out of the log?
+
+It will be posted again at the next check, if it's still in the feed.`)) return;
+      button.disabled = true;
+      saveNote.textContent = 'Removing…';
+      try {
+        await request('POST', { action: 'letterboxd-remove', guid: entry.guid });
+        saveNote.textContent = `Took "${entry.title}" out of the log.`;
+        await refresh();
+      } catch (failure) {
+        saveNote.textContent = failure.message;
+        button.disabled = false;
+      }
+    }
+
+    // ---------- Blob status ----------
+
+    // The settings, status and log blobs exactly as stored (?letterboxd=blobs), loaded
+    // when ticked and again after every change on the panel.
+    const blobsLabel = html('label', 'bot-check');
+    const blobsToggle = html('input');
+    blobsToggle.type = 'checkbox';
+    blobsLabel.append(blobsToggle, html('span', '', 'Show current blob status'));
+    const blobsOutput = html('pre', 'bot-log letterboxd-blobs-output');
+    blobsOutput.hidden = true;
+    const blobsBox = html('div', 'letterboxd-blobs');
+    blobsBox.append(blobsLabel, blobsOutput);
+    let blobsVersion = 0;
+    async function loadBlobs() {
+      const shownVersion = ++blobsVersion;
+      blobsOutput.textContent = blobsOutput.textContent || 'Loading…';
+      try {
+        const blobs = await request('GET', null, '?letterboxd=blobs');
+        if (shownVersion === blobsVersion) blobsOutput.textContent = JSON.stringify(blobs, null, 2);
+      } catch (failure) {
+        if (shownVersion === blobsVersion) blobsOutput.textContent = `Could not load: ${failure.message}`;
+      }
+    }
+    blobsToggle.addEventListener('change', () => {
+      blobsOutput.hidden = !blobsToggle.checked;
+      blobsOutput.textContent = '';
+      if (blobsToggle.checked) loadBlobs();
+    });
 
     async function send(changes, button) {
       button.disabled = true;
@@ -277,7 +352,7 @@
 
     form.addEventListener('submit', event => {
       event.preventDefault();
-      send({ username: username.value, channelId: channelId.value, includeWatches: watches.checked }, save);
+      send({ usernames: usernames.value, channelId: channelId.value, includeWatches: watches.checked, checkMinutes: Number(minutes.value), message: messageText.value }, save);
     });
     toggle.addEventListener('click', () => send({ enabled: !settings.enabled }, toggle));
     test.addEventListener('click', async () => {
@@ -338,6 +413,7 @@
         button.title = entry.reason;
         const name = html('span', 'letterboxd-entry-title', entry.year ? `${entry.title} (${entry.year})` : entry.title);
         const details = [
+          (settings.usernames || []).length > 1 ? entry.user : null,
           entry.rating ? stars(entry.rating) : null,
           entry.liked ? '♥' : null,
           entry.rewatch ? 'Rewatch' : null,
@@ -386,12 +462,17 @@
       steps.replaceChildren();
       messageBox.replaceChildren();
       feedSection.hidden = true;
-      const reading = step(`Reading the RSS feed at letterboxd.com/${settings.username || '…'}/rss/…`);
+      const names = settings.usernames || [];
+      const reading = step(names.length === 1
+        ? `Reading the RSS feed at letterboxd.com/${names[0]}/rss/…`
+        : `Reading ${names.length} RSS feeds (${names.join(', ')})…`);
       try {
         const answer = await request('GET', null, '?letterboxd=feed');
         feed = answer.entries;
         const fresh = feed.filter(entry => entry.state === 'new').length;
-        reading.done(`Read the feed: ${feed.length} ${feed.length === 1 ? 'entry' : 'entries'}, ${fresh} new`);
+        reading.done(`Read ${names.length === 1 ? 'the feed' : 'the feeds'}: ${feed.length} ${feed.length === 1 ? 'entry' : 'entries'}, ${fresh} new`);
+        // The others were read, so these are noted and the preview carries on.
+        for (const { user, message } of answer.failed || []) step(`Reading ${user}’s feed…`).fail(`Couldn't read ${user}’s feed: ${message}`);
         feedSection.hidden = false;
         // The next one the check would post (the oldest new one), else the newest
         // that could be posted, else the newest entry of all.
@@ -416,46 +497,12 @@
     }
     previewButton.addEventListener('click', runPreview);
 
-    // TEMPORARY: "Test ratings page" (?letterboxd=probe) shows what the Netlify function
-    // gets from the member's public films pages, as text to copy into a chat about it.
-    const probeButton = html('button', 'profile-button', 'Test ratings page');
-    probeButton.type = 'button';
-    actions.prepend(probeButton);
-    const probeBox = html('div', 'letterboxd-probe');
-    probeBox.hidden = true;
-    probeButton.addEventListener('click', async () => {
-      probeButton.disabled = true;
-      probeBox.hidden = false;
-      const output = html('pre', 'bot-log letterboxd-probe-output', 'Asking Netlify to fetch your films pages from Letterboxd…');
-      const copy = html('button', 'profile-button', 'Copy');
-      copy.type = 'button';
-      copy.hidden = true;
-      copy.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(output.textContent);
-          copy.textContent = 'Copied';
-        } catch {
-          copy.textContent = 'Select the text and copy it';
-        }
-      });
-      probeBox.replaceChildren(html('div', 'bot-field-name', 'Ratings page test (temporary)'), output, copy);
-      try {
-        const result = await request('GET', null, '?letterboxd=probe');
-        output.textContent = JSON.stringify(result, null, 2);
-        copy.hidden = false;
-      } catch (failure) {
-        output.textContent = `The test failed: ${failure.message}`;
-      } finally {
-        probeButton.disabled = false;
-      }
-    });
-
     showStatus();
     const side = html('div', 'letterboxd-side');
     side.append(logTitle, logBox, form);
     const grid = html('div', 'letterboxd-grid');
     grid.append(side, previewPane);
-    container.replaceChildren(head, error, probeBox, grid);
+    container.replaceChildren(head, error, grid, blobsBox);
   }
 
   window.letterboxdBot = { show };

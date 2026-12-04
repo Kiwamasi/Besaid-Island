@@ -1250,18 +1250,52 @@
   .letterboxd-entry-details { grid-column: 2; }
 }
 
-/* TEMPORARY: the ratings page test's output (js/letterboxd-bot.js). */
-.letterboxd-probe {
-  margin-top: 0.7rem;
+/* The posted log's remove button (js/letterboxd-bot.js), pushed to the line's end. */
+.bot-log-remove {
+  flex: none;
+  margin-left: auto;
+  border: 0;
+  padding: 0 0.2rem;
+  background: none;
+  color: var(--site-muted);
+  font: inherit;
+  cursor: pointer;
 }
 
-.letterboxd-probe[hidden] {
-  display: none;
+.bot-log-remove:hover,
+.bot-log-remove:focus-visible {
+  color: #ef8a80;
 }
 
-.letterboxd-probe-output {
-  max-height: 24rem;
-  margin-bottom: 0.4rem;
+.bot-log-remove:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bot-message {
+  resize: vertical;
+}
+
+/* The message text above the embed in the Discord preview. */
+.discord-content {
+  margin-top: 2px;
+  font-size: 15px;
+  line-height: 1.375;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* "Show current blob status": the raw blobs, full width under the panel. */
+.letterboxd-blobs {
+  margin-top: 0.9rem;
+}
+
+.letterboxd-blobs-output {
+  max-height: 28rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.letterboxd-blobs-output[hidden] {
+  display: none;
 }

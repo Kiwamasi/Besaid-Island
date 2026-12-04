@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { DEBUG_LOG_KEY, recordCall, recordedStore, startRecording, takeRecording } from '../lib/debug-log.mjs';
 import { octopusConfigured, readEnergySummary, readSavedHistory, readSavedLive, setDebug, setLivePaused } from '../lib/octopus.mjs';
 import { connectSpotify, readSpotifyPlaylists, readSpotifyPlaylistTracks, readSpotifySpeakers, sendSpotifyCommand, spotifyAuthUrl, spotifyConfigured } from '../lib/spotify.mjs';
-import { postNewestLetterboxd, previewLetterboxd, probeRatingsPages, readLetterboxdFeed, readLetterboxdPanel, saveLetterboxdSettings } from '../lib/letterboxd.mjs';
+import { postNewestLetterboxd, previewLetterboxd, readLetterboxdBlobs, readLetterboxdFeed, readLetterboxdPanel, removeLetterboxdPost, saveLetterboxdSettings } from '../lib/letterboxd.mjs';
 import { discordConfigured, readWattnickPanel, readWattnickStatus, saveWattnickSettings } from '../lib/wattnick.mjs';
 
 const STORE_NAME = 'public-game-backlog';
@@ -875,16 +875,10 @@ export default async (request, context) => {
       // panel. ?letterboxd=feed: the RSS feed's entries and what the bot makes of each.
       // ?letterboxd=preview&guid=…: the message the post for that entry would send. Both
       // ask Letterboxd (and the preview Discord), so only when the panel's Preview is pressed.
+      // ?letterboxd=blobs: the settings, status and log blobs as stored.
       if (params.has('letterboxd')) {
         if (!session?.isAdmin) return respond(request, 403, { error: 'Only the admin can control the Discord bot' });
-        // TEMPORARY: ?letterboxd=probe, the panel's "Test ratings page" (probeRatingsPages).
-        if (params.get('letterboxd') === 'probe') {
-          try {
-            return respond(request, 200, await probeRatingsPages(statsStore()));
-          } catch (error) {
-            return respond(request, 502, { error: error.message });
-          }
-        }
+        if (params.get('letterboxd') === 'blobs') return respond(request, 200, await readLetterboxdBlobs(statsStore()));
         if (params.get('letterboxd') === 'feed') {
           try {
             return respond(request, 200, await readLetterboxdFeed(statsStore()));
@@ -1010,12 +1004,22 @@ export default async (request, context) => {
       }
     }
 
-    // Sent by the admin panel's Letterboxd section: any of enabled, username, channelId
-    // and includeWatches. Answers with the saved settings.
+    // Sent by the admin panel's Letterboxd section: any of enabled, username, channelId,
+    // includeWatches, checkMinutes and message. Answers with the saved settings.
     if (request.method === 'POST' && body?.action === 'letterboxd-settings') {
       if (!session.isAdmin) return respond(request, 403, { error: 'Only the admin can control the Discord bot' });
       try {
         return respond(request, 200, { settings: await saveLetterboxdSettings(statsStore(), body.settings) });
+      } catch (error) {
+        return respond(request, 400, { error: error.message });
+      }
+    }
+
+    // Takes body.guid out of the posted log, so it's posted again at the next check.
+    if (request.method === 'POST' && body?.action === 'letterboxd-remove') {
+      if (!session.isAdmin) return respond(request, 403, { error: 'Only the admin can control the Discord bot' });
+      try {
+        return respond(request, 200, await removeLetterboxdPost(statsStore(), body.guid));
       } catch (error) {
         return respond(request, 400, { error: error.message });
       }

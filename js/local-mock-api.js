@@ -346,21 +346,18 @@
         return json(200, { configured: true, connected: true, playlists: true, speakers: mockSpeakers });
       }
       // Fake Letterboxd posts panel, feed and preview, for UI design only.
-      if (url.searchParams.get('letterboxd') === 'probe') {
-        return json(200, { checkedAt: Date.now(), results: [{ url: 'https://letterboxd.com/kiwamari/films/by/rated-date/', finalUrl: 'https://letterboxd.com/kiwamari/films/by/rated-date/', status: 200, ms: 420, contentType: 'text/html; charset=utf-8', server: 'cloudflare', cfRay: true, bytes: 180000, pageTitle: 'Mock films page', looksLikeChallenge: false, counts: { filmSlugs: 72, itemSlugs: 0, posterContainers: 72, gridItems: 0, ratedClasses: 72, likedMarks: 3 }, sample: '<li class="poster-container">…mock markup…</li>' }] });
-      }
       if (url.searchParams.get('letterboxd') === 'feed') {
         const day = 86400000;
         const entry = (guid, kind, title, year, rating, state, reason, ago, extra = {}) => ({
           guid, kind, title, year, rating, liked: false, rewatch: false, watched: '', publishedAt: Date.now() - ago * day,
-          url: 'https://letterboxd.com/', state, reason, ...extra
+          url: 'https://letterboxd.com/', user: 'kiwamari', state, reason, ...extra
         });
-        return json(200, { feedUrl: 'https://letterboxd.com/kiwamari/rss/', entries: [
+        return json(200, { feedUrls: ['https://letterboxd.com/kiwamari/rss/', 'https://letterboxd.com/a_friend/rss/'], failed: [], entries: [
           entry('letterboxd-review-5', 'review', 'Perfect Days', '2023', 4.5, 'new', 'New: posted at the next check', 0.1, { liked: true, rewatch: true }),
           entry('letterboxd-watch-4', 'watch', 'Dune', '2021', 4, 'skipped', 'Logged without a review (tick "Also post films logged without a review" to post these)', 1),
           entry('letterboxd-review-3', 'review', 'Godzilla Minus One', '2023', 4, 'posted', 'Posted: in the log, never posted again', 2),
           entry('letterboxd-list-2', 'list', 'Favourite Ghibli films', '', null, 'skipped', 'A list, never posted', 5),
-          entry('letterboxd-review-1', 'review', 'The Holdovers', '2023', 3.5, 'old', 'In the feed before the first check: noted, not posted', 9)
+          entry('letterboxd-review-1', 'review', 'The Holdovers', '2023', 3.5, 'old', 'In the feed before the first check: noted, not posted', 9, { user: 'a_friend' })
         ] });
       }
       if (url.searchParams.get('letterboxd') === 'preview') {
@@ -368,7 +365,7 @@
           film: 'Perfect Days',
           posted: false,
           bot: { name: 'Besaid Bot', avatar: 'https://cdn.discordapp.com/embed/avatars/0.png' },
-          message: { allowed_mentions: { parse: [] }, embeds: [{
+          message: { content: 'New film logged! **Have a look**', allowed_mentions: { parse: [] }, embeds: [{
             color: 0x00e054,
             author: { name: 'Kiwamari reviewed', url: 'https://letterboxd.com/' },
             title: 'Perfect Days (2023)',
@@ -380,19 +377,27 @@
           }] }
         });
       }
+      if (url.searchParams.get('letterboxd') === 'blobs') {
+        const now = Date.now();
+        return json(200, {
+          'letterboxd-settings': { enabled: true, usernames: ['kiwamari', 'a_friend'], channelId: '333333333333333333', includeWatches: false, checkMinutes: 10, message: 'New film logged!' },
+          'letterboxd-status': { checkedAt: now - 240000, feeds: { kiwamari: { seededAt: now - 86400000, seen: ['letterboxd-review-2', 'letterboxd-review-1'] }, a_friend: { seededAt: now - 3600000, seen: [] } }, requeued: [], lastError: null },
+          'letterboxd-log': [{ guid: 'letterboxd-review-2', at: now - 3600000, user: 'kiwamari', title: 'Perfect Days (2023)', url: 'https://letterboxd.com/', rating: 4.5 }]
+        });
+      }
       if (url.searchParams.has('letterboxd')) {
         const now = Date.now();
         return json(200, {
           configured: true,
           checkMinutes: 10,
-          settings: { enabled: true, username: 'kiwamari', channelId: '333333333333333333', includeWatches: false },
+          settings: { enabled: true, usernames: ['kiwamari', 'a_friend'], channelId: '333333333333333333', includeWatches: false, checkMinutes: 10, message: 'New film logged!' },
           status: {
             checkedAt: now - 240000, seededAt: now - 86400000, feedUser: 'kiwamari', lastError: null,
           },
           logTotal: 2,
           log: [
-            { guid: 'letterboxd-review-2', at: now - 3600000, title: 'Perfect Days (2023)', url: 'https://letterboxd.com/', rating: 4.5 },
-            { guid: 'letterboxd-review-1', at: now - 90000000, title: 'Godzilla Minus One (2023)', url: 'https://letterboxd.com/', rating: 4 }
+            { guid: 'letterboxd-review-2', at: now - 3600000, user: 'kiwamari', title: 'Perfect Days (2023)', url: 'https://letterboxd.com/', rating: 4.5 },
+            { guid: 'letterboxd-review-1', at: now - 90000000, user: 'a_friend', title: 'Godzilla Minus One (2023)', url: 'https://letterboxd.com/', rating: 4 }
           ]
         });
       }
@@ -574,7 +579,10 @@
 
     // Fake Letterboxd settings save and test post, for UI design only.
     if (method === 'POST' && body?.action === 'letterboxd-settings') {
-      return json(200, { settings: { enabled: true, username: 'kiwamari', channelId: '333333333333333333', includeWatches: false, ...body.settings } });
+      return json(200, { settings: { enabled: true, usernames: ['kiwamari'], channelId: '333333333333333333', includeWatches: false, checkMinutes: 10, ...body.settings } });
+    }
+    if (method === 'POST' && body?.action === 'letterboxd-remove') {
+      return json(200, { removed: body.guid, logTotal: 1 });
     }
     if (method === 'POST' && body?.action === 'letterboxd-test') {
       return json(200, { title: 'Perfect Days' });

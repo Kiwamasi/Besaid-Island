@@ -1,23 +1,33 @@
 // Letterboxd posts: the Discord bot (the same one as netlify/lib/wattnick.mjs) posts each
-// new film review from a Letterboxd account's public RSS feed to a Discord channel, with
-// the rating and the poster as the thumbnail.
+// new film review from one or more Letterboxd accounts' public RSS feeds to a Discord
+// channel, with the rating and the poster as the thumbnail.
 //
 // The scheduled job (netlify/functions/wattnick.mjs) calls runLetterboxd every minute,
-// but the feed is only fetched every CHECK_MS. The first check after turning it on (or
-// changing the username) only notes what's already in the feed, so old reviews aren't
-// all posted at once; "Post newest now" on the panel posts one straight away to try it.
+// but the feeds are only fetched every settings.checkMinutes. The first check of each
+// account (after turning it on, or adding the account) only notes what's already in its
+// feed, so old reviews aren't all posted at once; "Post newest now" on the panel posts
+// one straight away to try it. One account's feed failing doesn't stop the others.
 // Every entry posted is kept for good in LOG_KEY and claimed there before it's sent, so
 // nothing is ever posted twice, even by a check and the button at the same moment.
 // The bot needs View Channel, Send Messages and Embed Links in the channel (the invite
 // link asks for them).
 //
 // Kept in the site-stats store, set from the profile's admin panel (only the admin's):
-//   SETTINGS_KEY  { enabled, username, channelId, includeWatches }. includeWatches also
-//                 posts films logged in the diary without a review.
-//   STATUS_KEY    { checkedAt, seededAt, feedUser, seen: [guid], lastError: { at, message } | null }
-//                 seen is the feed entries already looked at (posted or not), so each
-//                 check only considers new ones.
-//   LOG_KEY       [{ guid, at, title, url, rating }], newest first, never trimmed: every
+//   SETTINGS_KEY  { enabled, usernames: [name], channelId, includeWatches, checkMinutes,
+//                 message }. usernames are the accounts followed (an older single
+//                 `username` is read as a list of one); includeWatches also posts films
+//                 logged in the diary without a review;
+//                 checkMinutes is how often the feed is fetched (CHECK_MINUTES_MIN–MAX);
+//                 message is text sent above every embed ('' for none).
+//   STATUS_KEY    { checkedAt, feeds: { [lowercase name]: { seededAt, seen: [guid] } },
+//                 requeued: [guid], lastError: { at, message } | null }. Each feed's seen
+//                 is its entries already looked at (posted or not), so each check only
+//                 considers new ones; an account taken off the list loses its feed, so
+//                 adding it back starts it afresh. requeued is entries taken out of the
+//                 log on the panel, which count as new again (whatever seen or seededAt
+//                 say) until they're posted. guids are Letterboxd's own and never shared
+//                 between accounts, so one list does for all of them.
+//   LOG_KEY       [{ guid, at, user, title, url, rating }], newest first, never trimmed: every
 //                 entry posted (one diary entry each, so a rewatch with a new review is
 //                 its own entry). A few hundred bytes each.
 
@@ -29,7 +39,9 @@ const STATUS_KEY = 'letterboxd-status';
 const LOG_KEY = 'letterboxd-log';
 // The newest log entries the panel is sent.
 const LOG_SHOWN = 100;
-const CHECK_MS = 10 * 60 * 1000;
+// The job runs once a minute, so that's the shortest gap; a day is the longest.
+const CHECK_MINUTES_MIN = 1;
+const CHECK_MINUTES_MAX = 1440;
 const REQUEST_TIMEOUT_MS = 10000;
 // The feed holds about 50 entries, so this many remembered covers it with room to spare.
 const MAX_SEEN = 200;
@@ -37,6 +49,9 @@ const MAX_SEEN = 200;
 // the rest go at the next check.
 const MAX_POSTS_PER_CHECK = 3;
 const MAX_REVIEW = 700;
+// Discord allows 2000 characters of message text.
+const MAX_MESSAGE = 1000;
+const MAX_REQUEUED = 50;
 // Letterboxd's green.
 const EMBED_COLOR = 0x00e054;
 // An entry published this long before the first check still counts as new, as the
@@ -44,7 +59,9 @@ const EMBED_COLOR = 0x00e054;
 const SEED_GRACE_MS = 60 * 60 * 1000;
 const SNOWFLAKE = /^\d{17,20}$/;
 const USERNAME = /^[A-Za-z0-9_]{1,30}$/;
-const DEFAULT_SETTINGS = { enabled: false, username: '', channelId: '', includeWatches: false };
+// Every feed is fetched at each check, so keep the list short.
+const MAX_USERNAMES = 10;
+const DEFAULT_SETTINGS = { enabled: false, usernames: [], channelId: '', includeWatches: false, checkMinutes: 10, message: '' };
 
 // ---------- The feed ----------
 
@@ -129,6 +146,31 @@ async function readFeed(username) {
   return parseFeed(await response.text());
 }
 
+const feedKey = username => username.toLowerCase();
+
+// Every followed account's feed at once: their entries together, newest first, each
+// with the account it came from (user), and the accounts that couldn't be read.
+async function readFeeds(usernames) {
+  const results = await Promise.allSettled(usernames.map(readFeed));
+  const entries = [];
+  const failed = [];
+  results.forEach((result, index) => {
+    const user = usernames[index];
+    if (result.status === 'fulfilled') entries.push(...result.value.map(entry => ({ ...entry, user })));
+    else failed.push({ user, message: result.reason?.message || String(result.reason) });
+  });
+  entries.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+  return { entries, failed, read: usernames.filter(user => !failed.some(each => each.user === user)) };
+}
+
+// For the panel's feed and preview: an error only if none of the feeds could be read.
+async function readFeedsForPanel(settings) {
+  if (!settings.usernames.length) throw new Error('Save a Letterboxd username first');
+  const feeds = await readFeeds(settings.usernames);
+  if (!feeds.read.length) throw new Error(feeds.failed.map(each => each.message).join('; '));
+  return feeds;
+}
+
 // ---------- The Discord post ----------
 
 // "★★★★½" from 4.5.
@@ -142,7 +184,8 @@ const escapeMarkdown = text => text.replace(/([\\*_~`|>#[\]])/g, '\\$1');
 
 const watchedFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-function embedFor(entry, username) {
+function embedFor(entry) {
+  const username = entry.user;
   const line = [
     entry.rating ? stars(entry.rating) : null,
     entry.liked ? '♥' : null,
@@ -168,14 +211,23 @@ function embedFor(entry, username) {
 }
 
 // The message sent to Discord, exactly; the panel's preview shows this same object.
+// allowed_mentions is empty, so a mention typed in the message text shows but pings no one.
 function messageFor(settings, entry) {
-  return { embeds: [embedFor(entry, settings.username)], allowed_mentions: { parse: [] } };
+  return {
+    ...(settings.message ? { content: settings.message } : {}),
+    embeds: [embedFor(entry)],
+    allowed_mentions: { parse: [] }
+  };
 }
 
 const postable = (settings, entry) => entry.guid && (entry.kind === 'review' || (settings.includeWatches && entry.kind === 'watch'));
 
-function markSeen(status, guid) {
-  status.seen = [guid, ...(status.seen || []).filter(each => each !== guid)].slice(0, MAX_SEEN);
+// Notes the entry in its account's feed state (if that account has had its first check)
+// and takes it off the requeued list, as it's been dealt with.
+function markSeen(status, entry) {
+  const feed = status.feeds?.[feedKey(entry.user)];
+  if (feed) feed.seen = [entry.guid, ...(feed.seen || []).filter(each => each !== entry.guid)].slice(0, MAX_SEEN);
+  if (status.requeued) status.requeued = status.requeued.filter(each => each !== entry.guid);
 }
 
 // ---------- The posted log ----------
@@ -206,7 +258,7 @@ async function changeLog(store, change) {
 // tried again; if the function stops between the two, it's left unposted, never doubled.
 function claim(store, entry, now) {
   return changeLog(store, list => (list.some(each => each.guid === entry.guid) ? null : [
-    { guid: entry.guid, at: now, title: entry.year ? `${entry.title} (${entry.year})` : entry.title, url: entry.url, rating: entry.rating },
+    { guid: entry.guid, at: now, user: entry.user, title: entry.year ? `${entry.title} (${entry.year})` : entry.title, url: entry.url, rating: entry.rating },
     ...list
   ]));
 }
@@ -230,7 +282,19 @@ async function postOnce(store, settings, entry, now) {
 // ---------- Settings and status ----------
 
 async function readSettings(store) {
-  return { ...DEFAULT_SETTINGS, ...((await store.get(SETTINGS_KEY, { type: 'json' })) || {}) };
+  const { username, ...saved } = (await store.get(SETTINGS_KEY, { type: 'json' })) || {};
+  const settings = { ...DEFAULT_SETTINGS, ...saved };
+  // Saved before there could be more than one account.
+  if (!saved.usernames && username) settings.usernames = [username];
+  return settings;
+}
+
+// The status, with one saved before there could be more than one account (seededAt,
+// feedUser and seen at the top) moved into feeds.
+async function readStatus(store) {
+  const { seededAt, feedUser, seen, ...status } = (await store.get(STATUS_KEY, { type: 'json' })) || {};
+  if (!status.feeds) status.feeds = seededAt && feedUser ? { [feedKey(feedUser)]: { seededAt, seen: seen || [] } } : {};
+  return status;
 }
 
 // Checks settings sent from the profile panel; throws a message for the page if wrong.
@@ -241,18 +305,36 @@ function cleanSettings(input, current) {
     if (typeof input[name] !== 'boolean') throw new Error('Invalid on/off setting');
     settings[name] = input[name];
   }
-  if (input.username !== undefined) {
-    const username = typeof input.username === 'string' ? input.username.trim().replace(/^@/, '') : '';
-    if (username && !USERNAME.test(username)) throw new Error('A Letterboxd username is letters, numbers and underscores');
-    settings.username = username;
+  if (input.usernames !== undefined) {
+    // A list, or the panel's text: names separated by commas (or spaces).
+    const names = (Array.isArray(input.usernames) ? input.usernames : String(input.usernames).split(/[\s,]+/))
+      .map(name => String(name).trim().replace(/^@/, ''))
+      .filter(Boolean);
+    const bad = names.find(name => !USERNAME.test(name));
+    if (bad) throw new Error(`"${bad}" isn't a Letterboxd username: they're letters, numbers and underscores`);
+    const usernames = names.filter((name, index) => names.findIndex(other => feedKey(other) === feedKey(name)) === index);
+    if (usernames.length > MAX_USERNAMES) throw new Error(`Follow at most ${MAX_USERNAMES} accounts`);
+    settings.usernames = usernames;
   }
   if (input.channelId !== undefined) {
     const channelId = typeof input.channelId === 'string' ? input.channelId.trim() : '';
     if (channelId && !SNOWFLAKE.test(channelId)) throw new Error('A Discord channel ID is 17 to 20 digits');
     settings.channelId = channelId;
   }
-  if (settings.enabled && (!settings.username || !settings.channelId)) {
-    throw new Error('Add your Letterboxd username and a channel ID before turning the posts on');
+  if (input.checkMinutes !== undefined) {
+    const minutes = Number(input.checkMinutes);
+    if (!Number.isInteger(minutes) || minutes < CHECK_MINUTES_MIN || minutes > CHECK_MINUTES_MAX) {
+      throw new Error(`Check every ${CHECK_MINUTES_MIN} to ${CHECK_MINUTES_MAX} minutes, in whole minutes`);
+    }
+    settings.checkMinutes = minutes;
+  }
+  if (input.message !== undefined) {
+    const message = typeof input.message === 'string' ? input.message.trim() : '';
+    if (message.length > MAX_MESSAGE) throw new Error(`The message can be at most ${MAX_MESSAGE} characters`);
+    settings.message = message;
+  }
+  if (settings.enabled && (!settings.usernames.length || !settings.channelId)) {
+    throw new Error('Add a Letterboxd username and a channel ID before turning the posts on');
   }
   return settings;
 }
@@ -261,10 +343,12 @@ function cleanSettings(input, current) {
 // the posted log, with how many there are in all.
 export async function readLetterboxdPanel(store) {
   if (!discordConfigured()) return { configured: false };
-  const [settings, status, log] = await Promise.all([readSettings(store), store.get(STATUS_KEY, { type: 'json' }), readLog(store)]);
-  const { seen, ...shown } = status || {};
+  const [settings, status, log] = await Promise.all([readSettings(store), readStatus(store), readLog(store)]);
+  // The panel says when the last check was some account's first (seededAt = checkedAt).
+  const { feeds, ...shown } = status;
+  const seededAt = Math.max(0, ...Object.values(feeds).map(feed => feed.seededAt || 0)) || null;
   return {
-    configured: true, settings, status: status ? shown : null, checkMinutes: CHECK_MS / 60000,
+    configured: true, settings, status: { ...shown, seededAt }, checkMinutes: settings.checkMinutes,
     log: log.slice(0, LOG_SHOWN), logTotal: log.length
   };
 }
@@ -284,29 +368,34 @@ function entryState(settings, status, logged, entry) {
           : 'Not a film entry'
     };
   }
-  if (!status.seededAt || status.feedUser !== settings.username) {
-    return { state: 'old', reason: 'Already in the feed: the first check notes it and doesn\'t post it' };
+  const feed = status.feeds?.[feedKey(entry.user)];
+  if (!feed?.seededAt) {
+    return { state: 'old', reason: 'Already in the feed: the first check of this account notes it and doesn\'t post it' };
   }
-  if ((status.seen || []).includes(entry.guid)) return { state: 'old', reason: 'In the feed before the first check: noted, not posted' };
-  if (entry.publishedAt && entry.publishedAt < status.seededAt - SEED_GRACE_MS) {
+  if ((status.requeued || []).includes(entry.guid)) {
+    return { state: 'new', reason: settings.enabled ? 'Taken out of the log: posted again at the next check' : 'Taken out of the log: posted again once you turn the posts on' };
+  }
+  if ((feed.seen || []).includes(entry.guid)) return { state: 'old', reason: 'In the feed before the first check: noted, not posted' };
+  if (entry.publishedAt && entry.publishedAt < feed.seededAt - SEED_GRACE_MS) {
     return { state: 'old', reason: 'Published before the first check: not posted' };
   }
   return { state: 'new', reason: settings.enabled ? 'New: posted at the next check' : 'New: posted once you turn the posts on' };
 }
 
-// The panel's feed list (from the Preview button): every entry in the feed now, newest
-// first, with what the bot makes of it.
+// The panel's feed list (from the Preview button): every entry in the feeds now, newest
+// first, with what the bot makes of it, and the accounts whose feed couldn't be read.
 export async function readLetterboxdFeed(store) {
   const settings = await readSettings(store);
-  if (!settings.username) throw new Error('Save your Letterboxd username first');
-  const [entries, status, log] = await Promise.all([
-    readFeed(settings.username), store.get(STATUS_KEY, { type: 'json' }), readLog(store)
+  const [{ entries, failed }, status, log] = await Promise.all([
+    readFeedsForPanel(settings), readStatus(store), readLog(store)
   ]);
   const logged = new Set(log.map(each => each.guid));
   return {
-    feedUrl: feedUrl(settings.username),
+    feedUrls: settings.usernames.map(feedUrl),
+    failed,
     entries: entries.map(entry => ({
       guid: entry.guid,
+      user: entry.user,
       kind: entry.kind,
       title: entry.title,
       year: entry.year,
@@ -316,7 +405,7 @@ export async function readLetterboxdFeed(store) {
       watched: entry.watched,
       publishedAt: entry.publishedAt,
       url: entry.url,
-      ...entryState(settings, status || {}, logged, entry)
+      ...entryState(settings, status, logged, entry)
     }))
   };
 }
@@ -328,8 +417,7 @@ export async function readLetterboxdFeed(store) {
 export async function previewLetterboxd(store, guid) {
   if (!discordConfigured()) throw new Error("The Discord bot isn't set up on Netlify");
   const settings = await readSettings(store);
-  if (!settings.username) throw new Error('Save your Letterboxd username first');
-  const [entries, log, me] = await Promise.all([readFeed(settings.username), readLog(store), discord('GET', '/users/@me')]);
+  const [{ entries }, log, me] = await Promise.all([readFeedsForPanel(settings), readLog(store), discord('GET', '/users/@me')]);
   const logged = new Set(log.map(each => each.guid));
   const entry = guid
     ? entries.find(each => each.guid === guid)
@@ -350,9 +438,8 @@ export async function saveLetterboxdSettings(store, input) {
   const before = await readSettings(store);
   const settings = cleanSettings(input || {}, before);
   await store.setJSON(SETTINGS_KEY, settings);
-  // Turned on or changed: check at the next run rather than up to CHECK_MS later.
-  const status = (await store.get(STATUS_KEY, { type: 'json' })) || {};
-  if (settings.enabled) await store.setJSON(STATUS_KEY, { ...status, checkedAt: null });
+  // Turned on or changed: check at the next run rather than up to checkMinutes later.
+  if (settings.enabled) await store.setJSON(STATUS_KEY, { ...(await readStatus(store)), checkedAt: null });
   return settings;
 }
 
@@ -361,8 +448,8 @@ export async function saveLetterboxdSettings(store, input) {
 export async function postNewestLetterboxd(store, now = Date.now()) {
   if (!discordConfigured()) throw new Error("The Discord bot isn't set up on Netlify");
   const settings = await readSettings(store);
-  if (!settings.username || !settings.channelId) throw new Error('Save your Letterboxd username and a channel ID first');
-  const [entries, log] = await Promise.all([readFeed(settings.username), readLog(store)]);
+  if (!settings.channelId) throw new Error('Save a channel ID first');
+  const [{ entries }, log] = await Promise.all([readFeedsForPanel(settings), readLog(store)]);
   const logged = new Set(log.map(each => each.guid));
   const candidates = entries.filter(each => postable(settings, each));
   if (!candidates.length) throw new Error(settings.includeWatches ? 'There are no films in the feed yet' : 'There are no reviews in the feed yet');
@@ -375,10 +462,36 @@ export async function postNewestLetterboxd(store, now = Date.now()) {
     throw new Error(`Discord refused: ${error.message}`);
   }
   if (!posted) throw new Error(`"${entry.title}" has just been posted`);
-  const status = (await store.get(STATUS_KEY, { type: 'json' })) || {};
-  markSeen(status, entry.guid);
+  const status = await readStatus(store);
+  markSeen(status, entry);
   await store.setJSON(STATUS_KEY, status);
-  return { title: entry.title };
+  return { title: entry.title, user: entry.user };
+}
+
+// The panel's remove button: takes an entry out of the posted log so it's posted again
+// at the next check, if it's still in the feed (and still one that's posted, so a review
+// or, with includeWatches, a diary entry). Answers with the log's new total.
+export async function removeLetterboxdPost(store, guid) {
+  if (typeof guid !== 'string' || !guid) throw new Error('Which entry?');
+  let found = false;
+  await changeLog(store, list => {
+    found = list.some(each => each.guid === guid);
+    return found ? list.filter(each => each.guid !== guid) : null;
+  });
+  if (!found) throw new Error('That entry isn\'t in the log');
+  const status = await readStatus(store);
+  for (const feed of Object.values(status.feeds)) feed.seen = (feed.seen || []).filter(each => each !== guid);
+  status.requeued = [guid, ...(status.requeued || []).filter(each => each !== guid)].slice(0, MAX_REQUEUED);
+  await store.setJSON(STATUS_KEY, status);
+  return { removed: guid, logTotal: (await readLog(store)).length };
+}
+
+// The panel's "Show current blob status": the three blobs exactly as they're stored.
+export async function readLetterboxdBlobs(store) {
+  const [settings, status, log] = await Promise.all([
+    store.get(SETTINGS_KEY, { type: 'json' }), store.get(STATUS_KEY, { type: 'json' }), store.get(LOG_KEY, { type: 'json' })
+  ]);
+  return { [SETTINGS_KEY]: settings, [STATUS_KEY]: status, [LOG_KEY]: log };
 }
 
 // ---------- The scheduled check ----------
@@ -388,105 +501,61 @@ export async function runLetterboxd(store, now = Date.now()) {
   if (!discordConfigured()) return;
   const settings = await readSettings(store);
   if (!settings.enabled) return;
-  const status = (await store.get(STATUS_KEY, { type: 'json' })) || {};
-  if (status.checkedAt && now - status.checkedAt < CHECK_MS - 5000) return;
+  const status = await readStatus(store);
+  // 5 seconds' slack, as the job doesn't start at exactly the same second each minute.
+  if (status.checkedAt && now - status.checkedAt < settings.checkMinutes * 60000 - 5000) return;
 
-  const next = { ...status, checkedAt: now, lastError: null };
+  // Only the accounts still followed keep their feed state.
+  const feeds = {};
+  for (const user of settings.usernames) {
+    const saved = status.feeds[feedKey(user)];
+    if (saved) feeds[feedKey(user)] = { ...saved, seen: [...(saved.seen || [])] };
+  }
+  const next = { ...status, feeds, checkedAt: now, lastError: null };
+  const problems = [];
   try {
-    const entries = await readFeed(settings.username);
-    if (!status.seededAt || status.feedUser !== settings.username) {
-      // The first check for this account: note what's there, post nothing.
-      next.seededAt = now;
-      next.feedUser = settings.username;
-      next.seen = entries.map(entry => entry.guid).filter(Boolean).slice(0, MAX_SEEN);
-    } else {
-      const seen = new Set(status.seen || []);
-      const logged = new Set((await readLog(store)).map(each => each.guid));
-      // Oldest first, only the 'new' ones (entryState: not posted, not seen, and not
-      // published before the first check, as an old entry can reappear in the feed after
-      // a newer one is deleted).
-      const fresh = entries
-        .filter(entry => entryState(settings, status, logged, entry).state === 'new')
-        .reverse()
-        .slice(0, MAX_POSTS_PER_CHECK);
-      for (const entry of fresh) {
-        try {
-          // Already in the log (the panel's button got there first) counts as done.
-          await postOnce(store, settings, entry, now);
-        } catch (error) {
-          // Left unseen, so it's tried again at the next check.
-          throw new Error(`Discord refused "${entry.title}": ${error.message}`);
-        }
-        markSeen(next, entry.guid);
+    const { entries, failed } = await readFeeds(settings.usernames);
+    problems.push(...failed.map(each => `${each.user}: ${each.message}`));
+    const failedUsers = new Set(failed.map(each => feedKey(each.user)));
+    // An account's first check: note what's in its feed, post nothing from it.
+    for (const user of settings.usernames) {
+      const key = feedKey(user);
+      if (feeds[key]?.seededAt || failedUsers.has(key)) continue;
+      feeds[key] = {
+        seededAt: now,
+        seen: entries.filter(entry => feedKey(entry.user) === key).map(entry => entry.guid).filter(Boolean).slice(0, MAX_SEEN)
+      };
+    }
+    const logged = new Set((await readLog(store)).map(each => each.guid));
+    // Oldest first across every account, only the 'new' ones (entryState: not posted, not
+    // seen, and not published before that account's first check, as an old entry can
+    // reappear in the feed after a newer one is deleted). Judged on the status as it
+    // was, so an account seeded just now posts nothing.
+    const fresh = entries
+      .filter(entry => entryState(settings, status, logged, entry).state === 'new')
+      .reverse()
+      .slice(0, MAX_POSTS_PER_CHECK);
+    for (const entry of fresh) {
+      try {
+        // Already in the log (the panel's button got there first) counts as done.
+        await postOnce(store, settings, entry, now);
+      } catch (error) {
+        // Left unseen, so it's tried again at the next check.
+        throw new Error(`Discord refused "${entry.title}": ${error.message}`);
       }
-      // Lists and (when they aren't posted) diary entries are noted too, so they're
-      // never looked at again.
-      for (const entry of entries) {
-        if (entry.guid && !postable(settings, entry) && !seen.has(entry.guid)) {
-          next.seen = [entry.guid, ...(next.seen || [])].slice(0, MAX_SEEN);
-        }
+      markSeen(next, entry);
+    }
+    // Lists and (when they aren't posted) diary entries are noted too, so they're
+    // never looked at again.
+    for (const entry of entries) {
+      const feed = feeds[feedKey(entry.user)];
+      if (feed && entry.guid && !postable(settings, entry) && !feed.seen.includes(entry.guid)) {
+        feed.seen = [entry.guid, ...feed.seen].slice(0, MAX_SEEN);
       }
     }
   } catch (error) {
-    next.lastError = { at: now, message: error.message };
+    problems.push(error.message);
   }
+  if (problems.length) next.lastError = { at: now, message: problems.join('; ') };
   await store.setJSON(STATUS_KEY, next);
-}
-
-// ---------- Ratings page test (temporary) ----------
-
-// TEMPORARY, for the panel's "Test ratings page": star ratings given without a diary
-// entry aren't in the RSS feed, so this checks whether the Netlify function can read the
-// member's public films pages instead (signed out, as any visitor), or whether
-// Cloudflare stops it. For each candidate address it answers with what came back, how
-// many films and ratings the HTML seems to hold, and a sample of the markup around the
-// first film, to write a real parser from. Remove once that's decided.
-const PROBE_PATHS = ['films/by/rated-date/', 'films/ratings/', 'films/'];
-const PROBE_SAMPLE = 2500;
-
-export async function probeRatingsPages(store) {
-  const settings = await readSettings(store);
-  if (!settings.username) throw new Error('Save your Letterboxd username first');
-  const results = [];
-  for (const path of PROBE_PATHS) {
-    const url = `https://letterboxd.com/${encodeURIComponent(settings.username)}/${path}`;
-    const started = Date.now();
-    recordCall(`Letterboxd GET /${settings.username}/${path}`);
-    try {
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; BesaidIsland/1.0; +https://kiwamasi.github.io/Besaid-Island/)',
-          Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8'
-        },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-      });
-      const text = await response.text();
-      const count = pattern => (text.match(pattern) || []).length;
-      const first = text.search(/data-(?:film|item)-slug=|class="[^"]*(?:poster-container|griditem|film-poster)/);
-      results.push({
-        url,
-        finalUrl: response.url,
-        status: response.status,
-        ms: Date.now() - started,
-        contentType: response.headers.get('content-type'),
-        server: response.headers.get('server'),
-        cfRay: Boolean(response.headers.get('cf-ray')),
-        bytes: text.length,
-        pageTitle: text.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.trim() || null,
-        looksLikeChallenge: /challenge-platform|cf-chl|Just a moment|Attention Required/i.test(text),
-        counts: {
-          filmSlugs: count(/data-film-slug=/g),
-          itemSlugs: count(/data-item-slug=/g),
-          posterContainers: count(/poster-container/g),
-          gridItems: count(/griditem/g),
-          ratedClasses: count(/\brated-\d+\b/g),
-          likedMarks: count(/icon-liked|-liked\b/g)
-        },
-        sample: first >= 0 ? text.slice(Math.max(0, first - 300), first - 300 + PROBE_SAMPLE) : text.slice(0, 1500)
-      });
-    } catch (error) {
-      results.push({ url, error: error.message, ms: Date.now() - started });
-    }
-  }
-  return { checkedAt: Date.now(), results };
 }
