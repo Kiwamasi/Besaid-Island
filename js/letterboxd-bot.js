@@ -1,14 +1,18 @@
 // The Letterboxd posts' controls, in the admin panel on Kiwamari's profile page
-// (js/profile.js), under the Discord nickname bot. The posting itself runs on Netlify
-// (netlify/lib/letterboxd.mjs): the scheduled job checks the Letterboxd RSS feed every
-// few minutes and the same Discord bot posts each new review to a channel. Here: the
-// username and channel, on or paused, the log of everything posted, a preview of the
-// next post, and "Post newest now" to try it. The status is read when the panel opens
-// and after each change; it isn't polled, as it only changes every few minutes.
+// (js/profile.js), full width below the electricity and the Discord nickname bot. The
+// posting itself runs on Netlify (netlify/lib/letterboxd.mjs): the scheduled job checks
+// the Letterboxd RSS feed every few minutes and the same Discord bot posts each new
+// review to a channel. Here: the username and channel, on or paused, the log of
+// everything posted, a preview, and "Post newest now" to try it. The status is read when
+// the panel opens and after each change; it isn't polled, as it only changes every few
+// minutes.
 //
-// The preview draws the exact message the server would send (?letterboxd=preview
-// answers with it, built by the same code as the real post) the way Discord's dark
-// theme shows it, including the bits of Discord markdown the post uses.
+// Preview shows each step as it happens: reading the feed (?letterboxd=feed, every entry
+// with what the scheduled check makes of it: new, old, posted or skipped), picking the
+// next one to post, then building its post (?letterboxd=preview&guid=…, the exact
+// message the server would send, built by the same code as the real post), drawn the
+// way Discord's dark theme shows it, including the bits of Discord markdown it uses.
+// Any entry in the feed list can be clicked to preview that one instead.
 //
 // window.letterboxdBot.show(container, request): request is siteAccount.request.
 (() => {
@@ -188,8 +192,6 @@
     const head = html('div', 'bot-head');
     head.append(badge, summary, actions);
     const error = html('p', 'bot-error');
-    const previewBox = html('div', 'discord-preview');
-    previewBox.hidden = true;
     const logTitle = html('div', 'bot-field-name bot-log-title');
     const logBox = html('div', 'bot-log');
     logBox.setAttribute('aria-label', 'Letterboxd posts');
@@ -217,6 +219,8 @@
         })
         : [html('div', 'bot-log-line bot-log-empty', 'Nothing posted yet. Every post is kept here, and nothing in it is posted again.')]));
     }
+
+    // ---------- Settings ----------
 
     const form = html('form', 'bot-form');
     const username = html('input');
@@ -289,34 +293,135 @@
         test.disabled = false;
       }
     });
-    previewButton.addEventListener('click', async () => {
-      if (!previewBox.hidden) {
-        previewBox.hidden = true;
-        previewButton.textContent = 'Preview';
-        return;
-      }
-      previewButton.disabled = true;
-      previewBox.hidden = false;
-      previewBox.replaceChildren(html('p', 'profile-admin-note', 'Reading the feed…'));
+
+    // ---------- Preview: steps, the feed, the post ----------
+
+    const previewPane = html('div', 'letterboxd-preview');
+    previewPane.hidden = true;
+    const steps = html('ol', 'letterboxd-steps');
+    steps.setAttribute('aria-live', 'polite');
+    const feedTitle = html('div', 'bot-field-name');
+    const feedList = html('ul', 'letterboxd-feed');
+    const feedSection = html('div', 'letterboxd-feed-section');
+    feedSection.hidden = true;
+    feedSection.append(feedTitle, feedList);
+    const messageBox = html('div', 'letterboxd-message');
+    previewPane.append(html('div', 'bot-field-name', 'Preview'), steps, messageBox, feedSection);
+
+    // A line in the steps list; answers with done(text) and fail(text) to finish it.
+    function step(text) {
+      const item = html('li', 'letterboxd-step is-working');
+      const label = html('span', '', text);
+      const time = html('span', 'letterboxd-step-time');
+      item.append(label, time);
+      steps.append(item);
+      const started = performance.now();
+      const finish = (className, finalText) => {
+        item.className = `letterboxd-step ${className}`;
+        label.textContent = finalText;
+        time.textContent = `${((performance.now() - started) / 1000).toFixed(1)} s`;
+      };
+      return { done: finalText => finish('is-done', finalText), fail: finalText => finish('is-failed', finalText) };
+    }
+
+    const STATE_LABELS = { new: 'New', old: 'Old', posted: 'Posted', skipped: 'Skipped' };
+    let feed = [];
+    let previewVersion = 0;
+
+    function showFeed(selected) {
+      const counts = Object.keys(STATE_LABELS).map(state => [state, feed.filter(entry => entry.state === state).length]);
+      feedTitle.textContent = `In the feed now (${feed.length}): ${counts.filter(([, count]) => count).map(([state, count]) => `${count} ${STATE_LABELS[state].toLowerCase()}`).join(', ')}. Click one to preview it.`;
+      feedList.replaceChildren(...feed.map(entry => {
+        const row = html('li');
+        const button = html('button', `letterboxd-entry${entry.guid === selected ? ' is-selected' : ''}`);
+        button.type = 'button';
+        button.title = entry.reason;
+        const name = html('span', 'letterboxd-entry-title', entry.year ? `${entry.title} (${entry.year})` : entry.title);
+        const details = [
+          entry.rating ? stars(entry.rating) : null,
+          entry.liked ? '♥' : null,
+          entry.rewatch ? 'Rewatch' : null,
+          entry.kind === 'list' ? 'List' : entry.kind === 'watch' ? 'No review' : null,
+          entry.publishedAt ? dayFormat.format(entry.publishedAt) : null
+        ].filter(Boolean).join(' · ');
+        button.append(
+          html('span', `letterboxd-state is-${entry.state}`, STATE_LABELS[entry.state]),
+          name,
+          html('span', 'letterboxd-entry-details', details),
+          html('span', 'letterboxd-entry-reason', entry.reason)
+        );
+        button.addEventListener('click', () => previewEntry(entry));
+        row.append(button);
+        return row;
+      }));
+    }
+
+    async function previewEntry(entry) {
+      const shown = ++previewVersion;
+      showFeed(entry.guid);
+      messageBox.replaceChildren();
+      const building = step(`Building the post for "${entry.title}" and asking Discord for the bot's name and avatar…`);
       try {
-        const preview = await request('GET', null, '?letterboxd=preview');
-        previewBox.replaceChildren(
-          html('p', 'bot-field-hint', preview.posted
-            ? `"${preview.film}" has already been posted; shown as an example, it won't be posted again.`
-            : `The next post: "${preview.film}".`),
+        const preview = await request('GET', null, `?letterboxd=preview&guid=${encodeURIComponent(entry.guid)}`);
+        if (shown !== previewVersion) return;
+        building.done(`Built the post for "${preview.film}", exactly as the bot sends it`);
+        messageBox.replaceChildren(
+          html('p', 'bot-field-hint', {
+            new: 'This is posted at the next check.',
+            posted: 'Already posted, so it won’t be posted again: shown as an example.',
+            old: 'This was in the feed before the posts were turned on, so it won’t be posted: shown as an example.',
+            skipped: `${entry.reason}: shown as it would look.`
+          }[entry.state] || ''),
           renderPreview(preview)
         );
-        previewButton.textContent = 'Hide preview';
       } catch (failure) {
-        previewBox.replaceChildren(html('p', 'bot-error', failure.message));
-        previewButton.textContent = 'Hide preview';
+        if (shown === previewVersion) building.fail(`Couldn't build the post: ${failure.message}`);
+      }
+    }
+
+    async function runPreview() {
+      previewVersion++;
+      previewButton.disabled = true;
+      previewPane.hidden = false;
+      steps.replaceChildren();
+      messageBox.replaceChildren();
+      feedSection.hidden = true;
+      const reading = step(`Reading the RSS feed at letterboxd.com/${settings.username || '…'}/rss/…`);
+      try {
+        const answer = await request('GET', null, '?letterboxd=feed');
+        feed = answer.entries;
+        const fresh = feed.filter(entry => entry.state === 'new').length;
+        reading.done(`Read the feed: ${feed.length} ${feed.length === 1 ? 'entry' : 'entries'}, ${fresh} new`);
+        feedSection.hidden = false;
+        // The next one the check would post (the oldest new one), else the newest
+        // that could be posted, else the newest entry of all.
+        const pick = feed.filter(entry => entry.state === 'new').at(-1)
+          || feed.find(entry => entry.state === 'posted' || entry.state === 'old')
+          || feed[0];
+        if (!pick) {
+          step('Picking an entry…').fail('The feed is empty: nothing to preview');
+          showFeed(null);
+          return;
+        }
+        step('Picking an entry…').done(pick.state === 'new'
+          ? `Picked "${pick.title}": the next one to be posted`
+          : `Nothing new to post, so showing "${pick.title}" as an example`);
+        await previewEntry(pick);
+      } catch (failure) {
+        reading.fail(`Couldn't read the feed: ${failure.message}`);
       } finally {
         previewButton.disabled = false;
+        previewButton.textContent = 'Preview again';
       }
-    });
+    }
+    previewButton.addEventListener('click', runPreview);
 
     showStatus();
-    container.replaceChildren(head, error, previewBox, logTitle, logBox, form);
+    const side = html('div', 'letterboxd-side');
+    side.append(logTitle, logBox, form);
+    const grid = html('div', 'letterboxd-grid');
+    grid.append(side, previewPane);
+    container.replaceChildren(head, error, grid);
   }
 
   window.letterboxdBot = { show };

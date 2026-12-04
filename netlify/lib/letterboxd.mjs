@@ -39,6 +39,9 @@ const MAX_POSTS_PER_CHECK = 3;
 const MAX_REVIEW = 700;
 // Letterboxd's green.
 const EMBED_COLOR = 0x00e054;
+// An entry published this long before the first check still counts as new, as the
+// feed can be a little late.
+const SEED_GRACE_MS = 60 * 60 * 1000;
 const SNOWFLAKE = /^\d{17,20}$/;
 const USERNAME = /^[A-Za-z0-9_]{1,30}$/;
 const DEFAULT_SETTINGS = { enabled: false, username: '', channelId: '', includeWatches: false };
@@ -109,8 +112,10 @@ function parseFeed(xml) {
   });
 }
 
+const feedUrl = username => `https://letterboxd.com/${encodeURIComponent(username)}/rss/`;
+
 async function readFeed(username) {
-  const url = `https://letterboxd.com/${encodeURIComponent(username)}/rss/`;
+  const url = feedUrl(username);
   recordCall(`Letterboxd GET /${username}/rss/`);
   const response = await fetch(url, {
     headers: {
@@ -264,18 +269,72 @@ export async function readLetterboxdPanel(store) {
   };
 }
 
-// The panel's preview: the message the bot would send for the next entry to post (the
-// newest in the feed not yet posted, else the newest, marked as posted), built by the
-// same messageFor as the real post, with the bot's name and avatar from Discord.
-export async function previewLetterboxd(store) {
+// What the scheduled check makes of a feed entry, for it and for the panel's feed list:
+// { state, reason }. state is 'posted' (in the log), 'skipped' (never posted with these
+// settings), 'old' (in the feed before the first check, so noted and not posted) or
+// 'new' (posted at the next check). The check posts exactly the 'new' ones, so the
+// panel's list can't say something different from what happens.
+function entryState(settings, status, logged, entry) {
+  if (logged.has(entry.guid)) return { state: 'posted', reason: 'Posted: in the log, never posted again' };
+  if (!postable(settings, entry)) {
+    return {
+      state: 'skipped',
+      reason: entry.kind === 'list' ? 'A list, never posted'
+        : entry.kind === 'watch' ? 'Logged without a review (tick "Also post films logged without a review" to post these)'
+          : 'Not a film entry'
+    };
+  }
+  if (!status.seededAt || status.feedUser !== settings.username) {
+    return { state: 'old', reason: 'Already in the feed: the first check notes it and doesn\'t post it' };
+  }
+  if ((status.seen || []).includes(entry.guid)) return { state: 'old', reason: 'In the feed before the first check: noted, not posted' };
+  if (entry.publishedAt && entry.publishedAt < status.seededAt - SEED_GRACE_MS) {
+    return { state: 'old', reason: 'Published before the first check: not posted' };
+  }
+  return { state: 'new', reason: settings.enabled ? 'New: posted at the next check' : 'New: posted once you turn the posts on' };
+}
+
+// The panel's feed list (from the Preview button): every entry in the feed now, newest
+// first, with what the bot makes of it.
+export async function readLetterboxdFeed(store) {
+  const settings = await readSettings(store);
+  if (!settings.username) throw new Error('Save your Letterboxd username first');
+  const [entries, status, log] = await Promise.all([
+    readFeed(settings.username), store.get(STATUS_KEY, { type: 'json' }), readLog(store)
+  ]);
+  const logged = new Set(log.map(each => each.guid));
+  return {
+    feedUrl: feedUrl(settings.username),
+    entries: entries.map(entry => ({
+      guid: entry.guid,
+      kind: entry.kind,
+      title: entry.title,
+      year: entry.year,
+      rating: entry.rating,
+      liked: entry.liked,
+      rewatch: entry.rewatch,
+      watched: entry.watched,
+      publishedAt: entry.publishedAt,
+      url: entry.url,
+      ...entryState(settings, status || {}, logged, entry)
+    }))
+  };
+}
+
+// The panel's preview: the message the bot would send for that feed entry (guid), built
+// by the same messageFor as the real post, with the bot's name and avatar from Discord.
+// The feed is read again here rather than taking the entry from the page, so what's
+// shown is built from Letterboxd's own data, as the real post is.
+export async function previewLetterboxd(store, guid) {
   if (!discordConfigured()) throw new Error("The Discord bot isn't set up on Netlify");
   const settings = await readSettings(store);
   if (!settings.username) throw new Error('Save your Letterboxd username first');
   const [entries, log, me] = await Promise.all([readFeed(settings.username), readLog(store), discord('GET', '/users/@me')]);
   const logged = new Set(log.map(each => each.guid));
-  const candidates = entries.filter(entry => postable(settings, entry));
-  const entry = candidates.find(each => !logged.has(each.guid)) || candidates[0];
-  if (!entry) throw new Error(settings.includeWatches ? 'There are no films in the feed yet' : 'There are no reviews in the feed yet');
+  const entry = guid
+    ? entries.find(each => each.guid === guid)
+    : entries.find(each => postable(settings, each) && !logged.has(each.guid)) || entries.find(each => postable(settings, each));
+  if (!entry) throw new Error(guid ? 'That entry is no longer in the feed' : 'There are no reviews in the feed yet');
   const avatar = me.avatar
     ? `https://cdn.discordapp.com/avatars/${me.id}/${me.avatar}.${me.avatar.startsWith('a_') ? 'gif' : 'png'}?size=80`
     : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(me.id) >> 22n) % 6n)}.png`;
@@ -343,12 +402,11 @@ export async function runLetterboxd(store, now = Date.now()) {
     } else {
       const seen = new Set(status.seen || []);
       const logged = new Set((await readLog(store)).map(each => each.guid));
-      // Oldest first. Not anything published before the first check (an old entry that
-      // reappears in the feed after one is deleted), with an hour's grace for the feed
-      // being late.
+      // Oldest first, only the 'new' ones (entryState: not posted, not seen, and not
+      // published before the first check, as an old entry can reappear in the feed after
+      // a newer one is deleted).
       const fresh = entries
-        .filter(entry => postable(settings, entry) && !seen.has(entry.guid) && !logged.has(entry.guid)
-          && !(entry.publishedAt && entry.publishedAt < status.seededAt - 60 * 60 * 1000))
+        .filter(entry => entryState(settings, status, logged, entry).state === 'new')
         .reverse()
         .slice(0, MAX_POSTS_PER_CHECK);
       for (const entry of fresh) {

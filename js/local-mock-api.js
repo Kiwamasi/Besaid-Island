@@ -345,7 +345,21 @@
         }
         return json(200, { configured: true, connected: true, playlists: true, speakers: mockSpeakers });
       }
-      // Fake Letterboxd posts panel and preview, for UI design only.
+      // Fake Letterboxd posts panel, feed and preview, for UI design only.
+      if (url.searchParams.get('letterboxd') === 'feed') {
+        const day = 86400000;
+        const entry = (guid, kind, title, year, rating, state, reason, ago, extra = {}) => ({
+          guid, kind, title, year, rating, liked: false, rewatch: false, watched: '', publishedAt: Date.now() - ago * day,
+          url: 'https://letterboxd.com/', state, reason, ...extra
+        });
+        return json(200, { feedUrl: 'https://letterboxd.com/kiwamari/rss/', entries: [
+          entry('letterboxd-review-5', 'review', 'Perfect Days', '2023', 4.5, 'new', 'New: posted at the next check', 0.1, { liked: true, rewatch: true }),
+          entry('letterboxd-watch-4', 'watch', 'Dune', '2021', 4, 'skipped', 'Logged without a review (tick "Also post films logged without a review" to post these)', 1),
+          entry('letterboxd-review-3', 'review', 'Godzilla Minus One', '2023', 4, 'posted', 'Posted: in the log, never posted again', 2),
+          entry('letterboxd-list-2', 'list', 'Favourite Ghibli films', '', null, 'skipped', 'A list, never posted', 5),
+          entry('letterboxd-review-1', 'review', 'The Holdovers', '2023', 3.5, 'old', 'In the feed before the first check: noted, not posted', 9)
+        ] });
+      }
       if (url.searchParams.get('letterboxd') === 'preview') {
         return json(200, {
           film: 'Perfect Days',

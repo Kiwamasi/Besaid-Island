@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { DEBUG_LOG_KEY, recordCall, recordedStore, startRecording, takeRecording } from '../lib/debug-log.mjs';
 import { octopusConfigured, readEnergySummary, readSavedHistory, readSavedLive, setDebug, setLivePaused } from '../lib/octopus.mjs';
 import { connectSpotify, readSpotifyPlaylists, readSpotifyPlaylistTracks, readSpotifySpeakers, sendSpotifyCommand, spotifyAuthUrl, spotifyConfigured } from '../lib/spotify.mjs';
-import { postNewestLetterboxd, previewLetterboxd, readLetterboxdPanel, saveLetterboxdSettings } from '../lib/letterboxd.mjs';
+import { postNewestLetterboxd, previewLetterboxd, readLetterboxdFeed, readLetterboxdPanel, saveLetterboxdSettings } from '../lib/letterboxd.mjs';
 import { discordConfigured, readWattnickPanel, readWattnickStatus, saveWattnickSettings } from '../lib/wattnick.mjs';
 
 const STORE_NAME = 'public-game-backlog';
@@ -872,13 +872,21 @@ export default async (request, context) => {
       }
 
       // ?letterboxd: the Letterboxd posts' settings, status and posted log, for the admin
-      // panel. ?letterboxd=preview: the message the next post would send (asks Letterboxd
-      // and Discord, so only when the panel's Preview is pressed).
+      // panel. ?letterboxd=feed: the RSS feed's entries and what the bot makes of each.
+      // ?letterboxd=preview&guid=…: the message the post for that entry would send. Both
+      // ask Letterboxd (and the preview Discord), so only when the panel's Preview is pressed.
       if (params.has('letterboxd')) {
         if (!session?.isAdmin) return respond(request, 403, { error: 'Only the admin can control the Discord bot' });
+        if (params.get('letterboxd') === 'feed') {
+          try {
+            return respond(request, 200, await readLetterboxdFeed(statsStore()));
+          } catch (error) {
+            return respond(request, 502, { error: error.message });
+          }
+        }
         if (params.get('letterboxd') === 'preview') {
           try {
-            return respond(request, 200, await previewLetterboxd(statsStore()));
+            return respond(request, 200, await previewLetterboxd(statsStore(), params.get('guid') || null));
           } catch (error) {
             return respond(request, 502, { error: error.message });
           }
