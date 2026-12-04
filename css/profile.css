@@ -1398,3 +1398,21 @@
 .letterboxd-unsaved {
   color: var(--site-accent);
 }
+
+/* The minutes box with the last and next check beside it. */
+.letterboxd-minutes-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.letterboxd-minutes-row input {
+  flex: none;
+  width: 6.5rem;
+}
+
+.letterboxd-last-check {
+  min-width: 0;
+  color: var(--site-ink);
+  font-size: 0.8rem;
+}

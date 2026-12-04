@@ -4,8 +4,10 @@
 //
 // The scheduled job (netlify/functions/wattnick.mjs) calls runLetterboxd every minute,
 // but the feeds are only fetched every settings.checkMinutes. The first check of each
-// account (after turning it on, or adding the account) only notes what's already in its
-// feed, so old reviews aren't all posted at once; "Post newest now" on the panel posts
+// account (after turning it on, also after a pause, or adding the account) only notes
+// what's already in its feed, so old reviews aren't all posted at once; the timed check
+// never posts anything that was in a feed before then, except films taken out of the log
+// with the panel's ✕; "Post newest now" on the panel posts
 // one straight away to try it. One account's feed failing doesn't stop the others.
 // Every entry posted is kept for good in LOG_KEY and claimed there before it's sent, so
 // nothing is ever posted twice, even by a check and the button at the same moment.
@@ -386,8 +388,9 @@ function entryState(settings, status, logged, entry) {
     return { state: 'new', reason: settings.enabled ? 'Taken out of the log: posted again at the next check' : 'Taken out of the log: posted again once you turn the posts on' };
   }
   if ((feed.seen || []).includes(entry.guid)) return { state: 'old', reason: 'In the feed before the first check: noted, not posted' };
-  if (entry.publishedAt && entry.publishedAt < feed.seededAt - SEED_GRACE_MS) {
-    return { state: 'old', reason: 'Published before the first check: not posted' };
+  // An entry without a date can't be shown to be new, so it's never posted by itself.
+  if (!entry.publishedAt || entry.publishedAt < feed.seededAt - SEED_GRACE_MS) {
+    return { state: 'old', reason: entry.publishedAt ? 'Published before the posts were turned on: not posted' : "No date in the feed, so it can't be shown to be new: not posted" };
   }
   return { state: 'new', reason: settings.enabled ? 'New: posted at the next check' : 'New: posted once you turn the posts on' };
 }
@@ -451,7 +454,13 @@ export async function saveLetterboxdSettings(store, input) {
   const settings = cleanSettings(input || {}, before);
   await store.setJSON(SETTINGS_KEY, settings);
   // Turned on or changed: check at the next run rather than up to checkMinutes later.
-  if (settings.enabled) await store.setJSON(STATUS_KEY, { ...(await readStatus(store)), checkedAt: null });
+  // Turned on after a pause: every account starts afresh (feeds emptied), so the next
+  // check only notes what's in the feeds and nothing logged while it was paused is
+  // posted in a burst. Films taken out of the log (requeued) still go.
+  if (settings.enabled) {
+    const status = await readStatus(store);
+    await store.setJSON(STATUS_KEY, { ...status, ...(before.enabled ? {} : { feeds: {} }), checkedAt: null });
+  }
   return settings;
 }
 

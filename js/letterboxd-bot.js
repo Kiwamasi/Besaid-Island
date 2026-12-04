@@ -208,7 +208,26 @@
     const logBox = html('div', 'bot-log');
     logBox.setAttribute('aria-label', 'Letterboxd posts');
 
+    function showLastCheck() {
+      const at = status?.checkedAt;
+      if (!at) {
+        lastCheck.textContent = settings.enabled ? 'Not checked yet: first check within a minute' : 'Not checked yet';
+        return;
+      }
+      const ago = Math.round((Date.now() - at) / 60000);
+      const parts = [`Last checked ${timeFormat.format(at)} (${ago < 1 ? 'just now' : `${ago} min ago`})`];
+      if (settings.enabled) {
+        // The scheduled job runs once a minute, so the check lands within a minute of this.
+        const next = at + settings.checkMinutes * 60000;
+        parts.push(next <= Date.now() ? 'next within a minute' : `next about ${timeFormat.format(next)}`);
+      } else {
+        parts.push('paused');
+      }
+      lastCheck.textContent = parts.join(' · ');
+    }
+
     function showStatus() {
+      showLastCheck();
       badge.textContent = settings.enabled ? 'On' : 'Paused';
       badge.classList.toggle('is-on', settings.enabled);
       summary.textContent = !settings.enabled
@@ -266,6 +285,11 @@
     minutes.step = '1';
     minutes.inputMode = 'numeric';
     minutes.value = String(settings.checkMinutes);
+    // Beside the minutes: when the feeds were last checked and when the next check is.
+    const lastCheck = html('span', 'letterboxd-last-check');
+    lastCheck.setAttribute('aria-live', 'polite');
+    const minutesRow = html('div', 'letterboxd-minutes-row');
+    minutesRow.append(minutes, lastCheck);
     const messageText = html('textarea', 'bot-message');
     messageText.rows = 3;
     messageText.maxLength = 1000;
@@ -283,8 +307,8 @@
       field('Letterboxd usernames', usernames, 'As in letterboxd.com/username. For more than one, separate them with commas (up to 10). Each account’s public RSS feed is read, and an account you add starts with its next entry: what’s already in its feed isn’t posted.'),
       field('Channel ID', channelId, 'Right-click the channel in Discord → Copy Channel ID (with Developer Mode on). The bot needs View Channel, Send Messages and Embed Links there: if it joined the server before these posts were added, open "Invite to a server" again for that server.'),
       wide(field('Message with each post', messageText, 'Sent above every film’s embed, with Discord formatting (**bold**, *italic*). Mentions show but don’t ping anyone. Up to 1000 characters.')),
-      field('Check the feed every (minutes)', minutes, '1 to 1440. A new entry posts at the next check after it shows up in the feed.'),
-      watchesLabel,
+      wide(field('Check the feed every (minutes)', minutesRow, '1 to 1440. A new entry posts at the next check after it shows up in the feed.')),
+      wide(watchesLabel),
       saveRow
     );
 
@@ -562,6 +586,11 @@ It will be posted again at the next check, if it's still in the feed.`)) return;
     const grid = html('div', 'letterboxd-grid');
     grid.append(settingsSection, postedSection, previewPane, feedSection);
     container.replaceChildren(head, error, grid, blobsBox);
+    // Keeps "x min ago" current; stops once the panel is drawn again or taken away.
+    const ticker = setInterval(() => {
+      if (!lastCheck.isConnected) clearInterval(ticker);
+      else showLastCheck();
+    }, 20000);
   }
 
   window.letterboxdBot = { show };
