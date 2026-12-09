@@ -169,15 +169,14 @@
 
   // Stands in for Gemini: picks a genre from the name, so the same name always gets
   // the same (made-up) genre. The real list is GAME_CATEGORIES in the Netlify function.
-  // Each pick counts as a call in the Stats page's Gemini usage. '' is Gemini answering
-  // one of the removed genres (Other, Simulation): no genre, and not asked again.
-  const MOCK_CATEGORIES = ['Action', 'Action RPG', 'Adventure', 'Platformer', 'Puzzle', 'RPG', 'Shooter', 'Souls-Like', ''];
-  const REMOVED_GENRES = ['Other', 'Simulation'];
+  // Each pick counts as a call in the Stats page's Gemini usage.
+  const MOCK_CATEGORIES = ['Action', 'Action RPG', 'Adventure', 'Platformer', 'Puzzle', 'RPG', 'Shooter', 'Souls-Like', 'Other'];
 
-  // Mirrors withoutRemovedGenre in netlify/functions/backlog.mjs.
+  // Same shape as withCurrentGenre in netlify/functions/backlog.mjs: no noGenre flag,
+  // and "Simulation" shows as "Other".
   function withoutRemovedGenre(game) {
-    const removed = REMOVED_GENRES.some(genre => genre.toLowerCase() === game.category?.toLowerCase());
-    return removed ? { ...game, category: '', noGenre: true } : game;
+    const { noGenre, ...rest } = game;
+    return /^(other|simulation)$/i.test(rest.category || '') ? { ...rest, category: 'Other' } : rest;
   }
   function mockCategory(title, username) {
     const usage = read(GEMINI_KEY, { days: {}, lastLimitedAt: null });

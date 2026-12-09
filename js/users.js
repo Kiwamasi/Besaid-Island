@@ -157,7 +157,7 @@ async function openEdit(username) {
     ]);
     if (version !== editVersion || !editDialog.open) return;
     editing = profile;
-    missingGenres = games.filter(game => !game.category && !game.noGenre);
+    missingGenres = games.filter(game => !game.category);
   } catch (error) {
     if (version !== editVersion) return;
     editStatus.textContent = `Could not load ${username}: ${error.message}`;
@@ -209,7 +209,7 @@ async function fillGenres() {
       result = { error };
     }
     if (version !== editVersion) return;
-    const unanswered = result.error || (result.game && !result.game.category && !result.game.noGenre);
+    const unanswered = result.error || (result.game && !result.game.category);
     if (unanswered) {
       editError.textContent = result.error
         ? `Could not fill in genres: ${result.error.message}`

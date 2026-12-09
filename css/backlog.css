@@ -101,6 +101,24 @@
   opacity: 0.7;
 }
 
+/* The admin's Find genres button: an action, not a filter, so it's dashed and sits
+   at the end of the row. */
+.genre-find {
+  margin-left: auto;
+  padding-inline: 0.55rem;
+  border-style: dashed;
+}
+
+.genre-find:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.genre-find:disabled:hover {
+  border-color: var(--site-line-strong);
+  color: var(--site-muted);
+}
+
 .system-groups {
   display: grid;
   gap: 0.8rem;

@@ -34,14 +34,15 @@ const MAX_ERRORS = 50;
 // GEMINI_MODEL can name a specific model to try first.
 // Broad genres only; Gemini has to pick one of these. The prompt in askGemini
 // explains Souls-Like and Builder, and that strategy games go under RPG.
+// "Other" is for games that don't fit any of the rest (or that Gemini doesn't know),
+// so every game Gemini answers for ends up with a genre rather than a forced one.
+const OTHER_GENRE = 'Other';
 const GAME_CATEGORIES = [
   'Action', 'Action RPG', 'Adventure', 'Builder', 'Fighting', 'Horror', 'Platformer', 'Puzzle',
-  'Racing', 'RPG', 'Shooter', 'Souls-Like', 'Sports'
+  'Racing', 'RPG', 'Shooter', 'Souls-Like', 'Sports', OTHER_GENRE
 ];
-// No longer genres. Gemini can still answer these (so it has a way to say "none of
-// the above"), and a game it puts there is left without a genre and marked noGenre,
-// so it isn't asked about again. Old games and typed brackets with these show none.
-const REMOVED_GENRES = ['Other', 'Simulation'];
+// Former genres, now shown and saved as "Other" (old games and typed brackets).
+const MERGED_INTO_OTHER = ['Simulation'];
 // Google has no API for remaining quota, so Gemini calls are counted here for the
 // Stats page, per Pacific day because that's when Google resets daily limits.
 // Kept forever, like page views: a day is only a few bytes.
@@ -362,7 +363,7 @@ async function listUsers() {
 async function listGames(store, username) {
   const { blobs } = await store.list({ prefix: backlogPrefix(username) });
   const games = await Promise.all(blobs.map(({ key }) => store.get(key, { type: 'json' })));
-  return games.filter(Boolean).map(withoutRemovedGenre);
+  return games.filter(Boolean).map(withCurrentGenre);
 }
 
 async function hashPassword(password, salt = randomBytes(16).toString('hex')) {
@@ -401,17 +402,23 @@ function cleanGame(game) {
 
 // ---------- Genres ----------
 
-// A game whose genre is one of REMOVED_GENRES, shown and saved without one.
-function withoutRemovedGenre(game) {
-  const removed = REMOVED_GENRES.some(genre => genre.toLowerCase() === game.category?.toLowerCase());
-  return removed ? { ...game, category: '', noGenre: true } : game;
+// A game as it's shown and saved now: "Other" (any spelling) and MERGED_INTO_OTHER
+// become "Other". Games used to be left with no genre and marked noGenre when Gemini
+// answered "Other"; that flag is dropped, so they count as missing a genre again and
+// the backlog page's Find genres button asks about them.
+function withCurrentGenre(game) {
+  const { noGenre, ...rest } = game;
+  const category = rest.category?.toLowerCase();
+  const isOther = [OTHER_GENRE, ...MERGED_INTO_OTHER].some(genre => genre.toLowerCase() === category);
+  return isOther ? { ...rest, category: OTHER_GENRE } : rest;
 }
 
-// Returns one of GAME_CATEGORIES, '' if Gemini picked one of REMOVED_GENRES (no genre),
-// or null if Gemini isn't set up or doesn't answer.
+// Returns one of GAME_CATEGORIES ("Other" if none fits), or null if Gemini isn't set
+// up or doesn't answer.
 // Only the game's name is sent to Google, never its note or anything else.
 // Failures are logged to the Stats page errors, and the game is saved without a
-// genre so the backfill can try again later.
+// genre so Find genres can try again later. A model failing is logged even when a
+// backup model then answers, so a change on Google's side shows up there.
 async function categorizeGame(game, username) {
   if (!process.env.GEMINI_API_KEY) {
     await logGeminiError('GEMINI_API_KEY is not set');
@@ -453,8 +460,10 @@ async function categorizeGame(game, username) {
       const category = (() => {
         try { return JSON.parse(text).category; } catch { return null; }
       })();
-      if (GAME_CATEGORIES.includes(category)) return category;
-      if (REMOVED_GENRES.includes(category)) return '';
+      if (GAME_CATEGORIES.includes(category)) {
+        if (failures.length) await logGeminiError(`${failures.join('; ')} (answered by ${model} instead)`);
+        return category;
+      }
       failures.push(`${model}: unexpected answer ${JSON.stringify(text.slice(0, 80))}`);
     } catch (error) {
       await recordGeminiCall(model, 'failed', 0, username);
@@ -488,14 +497,15 @@ function askGemini(model, title, lowThinking, timeout) {
               + ' Except: if it\'s a soulslike (like Dark Souls, Sekiro or Code Vein),'
               + ' answer "Souls-Like". Building and sandbox games (like Minecraft) are "Builder".'
               + ' Strategy and tactics games count as "RPG".'
-              + ' Answer "Other" if you don\'t recognise the game.'
+              + ' If it doesn\'t clearly fit one of the other genres, answer "Other" rather than'
+              + ' picking one that doesn\'t suit it. Answer "Other" too if you don\'t recognise the game.'
           }]
         }],
         generationConfig: {
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'OBJECT',
-            properties: { category: { type: 'STRING', enum: [...GAME_CATEGORIES, ...REMOVED_GENRES] } },
+            properties: { category: { type: 'STRING', enum: GAME_CATEGORIES } },
             required: ['category']
           },
           ...(lowThinking ? { thinkingConfig: { thinkingLevel: 'minimal' } } : {})
@@ -1076,10 +1086,10 @@ export default async (request, context) => {
     const prefix = backlogPrefix(session.username);
 
     // Backlogs are never given genres after the fact on their own. This is sent by the
-    // admin from the Users page, one game at a time and spaced out, to fill in genres
-    // for games Gemini hasn't answered for yet (added before genres existed, or while
-    // Gemini was down) on a premium account's backlog. The Gemini use counts for that
-    // account.
+    // admin (the backlog page's Find genres button, or the Users page), one game at a
+    // time and spaced out, to fill in genres for games Gemini hasn't answered for yet
+    // (added before genres existed, or while Gemini was down) on a premium account's
+    // backlog. The Gemini use counts for that account.
     if (request.method === 'POST' && body?.action === 'categorize') {
       if (!session.isAdmin) return respond(request, 403, { error: 'Only the admin can fill in genres' });
       const owner = typeof body.username === 'string' ? await findAccount(body.username) : session.username;
@@ -1090,11 +1100,11 @@ export default async (request, context) => {
       if (!validId(body.id)) return respond(request, 400, { error: 'Invalid game id' });
       const key = `${backlogPrefix(owner)}${body.id}`;
       const saved = await store.getWithMetadata(key, { type: 'json' });
-      const game = saved?.data && withoutRemovedGenre(saved.data);
-      if (!game || game.category || game.noGenre) return respond(request, 200, { game: game || null });
+      const game = saved?.data && withCurrentGenre(saved.data);
+      if (!game || game.category) return respond(request, 200, { game: game || null });
       const category = await categorizeGame(game, owner);
       if (category === null) return respond(request, 200, { game }); // Gemini unavailable; try again next time.
-      const categorized = category ? { ...game, category } : { ...game, noGenre: true };
+      const categorized = { ...game, category };
       // Don't save over the game if it was edited or removed while Gemini was answering.
       const result = await store.set(key, JSON.stringify(categorized), {
         metadata: { title: game.title },
@@ -1106,7 +1116,7 @@ export default async (request, context) => {
     if (request.method === 'POST') {
       const cleaned = cleanGame(body.game);
       if (!cleaned) return respond(request, 400, { error: 'Invalid game entry' });
-      const game = withoutRemovedGenre(cleaned);
+      const game = withCurrentGenre(cleaned);
 
       const key = `${prefix}${game.id}`;
       const existing = await store.get(key, { type: 'json' });
@@ -1115,19 +1125,16 @@ export default async (request, context) => {
         if (blobs.length >= MAX_GAMES) return respond(request, 413, { error: 'Backlog is full' });
       }
       // A genre typed by hand wins. Otherwise, for premium accounts only, Gemini is asked
-      // once per game: once a game has a genre (or Gemini found none), edits keep that.
-      const previous = existing && withoutRemovedGenre(existing);
+      // once per game: once a game has a genre, edits keep that.
+      const previous = existing && withCurrentGenre(existing);
       // An edit keeps the time the game was first added.
       if (Number.isFinite(previous?.createdAt)) game.createdAt = previous.createdAt;
-      if (!game.category && !game.noGenre && previous) {
-        game.category = previous.category || '';
-        if (previous.noGenre) game.noGenre = true;
-      }
-      // Only new games: an edit never asks Gemini, even for a game without a genre.
-      if (!existing && !game.category && !game.noGenre && await isPremium(session.username)) {
+      if (!game.category && previous) game.category = previous.category || '';
+      // Only new games: an edit never asks Gemini, even for a game without a genre
+      // (Find genres does that).
+      if (!existing && !game.category && await isPremium(session.username)) {
         const category = await categorizeGame(game, session.username);
         if (category) game.category = category;
-        else if (category === '') game.noGenre = true;
       }
 
       await store.set(key, JSON.stringify(game), {
