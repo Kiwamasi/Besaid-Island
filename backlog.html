@@ -24,16 +24,30 @@
   <main class="backlog-main">
     <div class="backlog-shell">
       <section class="backlog-heading" aria-labelledby="page-title">
-        <div>
-          <h1 id="page-title">Backlog</h1>
+        <h1 id="page-title">Backlog</h1>
+        <div class="backlog-tools">
+          <label class="search-field">
+            <span class="visually-hidden">Search games</span>
+            <input id="searchInput" type="search" placeholder="Filter games">
+          </label>
+          <!-- The admin's Find genres button (js/backlog.js). Its tooltip is its data-tip. -->
+          <button class="find-genres" id="findGenres" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <linearGradient id="findGenresGradient" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0" stop-color="#4f8df7"/>
+                  <stop offset="0.55" stop-color="#9b72cb"/>
+                  <stop offset="1" stop-color="#d96570"/>
+                </linearGradient>
+              </defs>
+              <path d="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z" fill="url(#findGenresGradient)"/>
+            </svg>
+            <span class="find-genres-count" id="findGenresCount" hidden></span>
+          </button>
         </div>
       </section>
 
-      <section class="backlog-controls" aria-label="Find games">
-        <label class="search-field">
-          <span class="visually-hidden">Search games</span>
-          <input id="searchInput" type="search" placeholder="Filter games">
-        </label>
+      <section class="backlog-controls" aria-label="Show one genre">
         <div class="genre-filters" id="genreFilters" role="group" aria-label="Show one genre" hidden></div>
       </section>
 

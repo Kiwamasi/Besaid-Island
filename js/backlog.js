@@ -8,7 +8,7 @@
 // Each game's genre ("RPG", "Shooter"…) is picked by the server when it's first added
 // (Gemini, for premium accounts only; anyone can type one in brackets), and shown after
 // its note in brackets: "Replaying on hard (RPG)", or just "(RPG)". Games without one
-// are filled in only when the admin presses Find genres (next to the genre buttons).
+// are filled in only when the admin presses Find genres (the sparkle beside the search box).
 // The genre buttons next to the search box show only that genre's games; the rest
 // pop out, and pop back in when the filter is cleared.
 //
@@ -23,6 +23,8 @@ const emptyState = document.getElementById('emptyState');
 const emptyTitle = document.getElementById('emptyTitle');
 const searchInput = document.getElementById('searchInput');
 const genreFilters = document.getElementById('genreFilters');
+const findGenresButton = document.getElementById('findGenres');
+const findGenresCount = document.getElementById('findGenresCount');
 const saveNote = document.getElementById('saveNote');
 const pageTitle = document.getElementById('page-title');
 const SYSTEM_ORDER = ['PS5', 'PS3', 'Misc'];
@@ -70,6 +72,13 @@ let loadVersion = 0;
 let draft = null;
 // The genre button that's on, or '' for all games.
 let genreFilter = '';
+// Find genres (admin only): one Gemini request per game, this far apart, as Google's
+// free tier allows only a few a minute. findingGenres is null, or
+// { done, total, error, stopped } while it runs and after it stops.
+const FIND_GENRES_SPACING_MS = 15000;
+const FIND_GENRES_ABOUT = 'Find genres: asks Gemini for a genre for each game here without one, '
+  + 'one every 15 seconds. Games that fit no genre get "Other".';
+let findingGenres = null;
 
 const POP_IN = [
   { opacity: 0, transform: 'scale(0.4)' },
@@ -209,8 +218,8 @@ function renderGenreFilters() {
   const focused = document.activeElement?.closest?.('.genre-chip')?.dataset.genre;
   const genres = [...counts.keys()].sort((first, second) => titleOrder.compare(first, second));
 
-  const findButton = findGenresButton();
-  genreFilters.hidden = !genres.length && !findButton;
+  showFindGenres();
+  genreFilters.hidden = !genres.length;
   genreFilters.replaceChildren(...['', ...genres].map(genre => {
     const button = createElement('button', 'genre-chip', genre || 'All');
     button.type = 'button';
@@ -219,7 +228,7 @@ function renderGenreFilters() {
     if (genre) button.append(createElement('span', 'genre-chip-count', String(counts.get(genre))));
     button.addEventListener('click', () => setGenreFilter(genre === genreFilter ? '' : genre));
     return button;
-  }), ...(findButton ? [findButton] : []));
+  }));
   if (focused !== undefined) genreFilters.querySelector(`[data-genre="${CSS.escape(focused)}"]`)?.focus();
 }
 
@@ -229,32 +238,38 @@ function renderGenreFilters() {
 // and spaced out (Google's free tier allows only a few requests a minute). Gemini
 // answers "Other" for games that fit nothing, so every game it answers for gets one.
 // The server only lets the admin do this, and only for premium accounts.
-const FIND_GENRES_SPACING_MS = 15000;
-// null, or { done, total, error } while running and after it stops.
-let findingGenres = null;
-
+// (FIND_GENRES_SPACING_MS and findingGenres are declared at the top, as the first
+// render already uses them.)
 function gamesWithoutGenre() {
   return games.filter(game => !game.category);
 }
 
-function findGenresButton() {
-  if (!account.user?.isAdmin || !gamesLoaded) return null;
-  const missing = gamesWithoutGenre().length;
-  const running = findingGenres && !findingGenres.stopped;
-  if (!missing && !findingGenres) return null;
-  const label = running
-    ? `Finding genres… ${findingGenres.done} of ${findingGenres.total}`
-    : findingGenres?.error || (missing ? `Find genres (${missing})` : 'All games have a genre');
-  const button = createElement('button', 'genre-chip genre-find', label);
-  button.type = 'button';
-  button.disabled = running || !missing;
-  button.title = 'Ask Gemini for a genre for each game that has none';
-  button.addEventListener('click', findGenres);
-  return button;
+// Always there for the admin, beside the search box; nobody else can use it. The
+// badge counts games without a genre, and the hover text says what it does and how
+// it's getting on.
+function showFindGenres() {
+  findGenresButton.hidden = !account.user?.isAdmin;
+  if (findGenresButton.hidden) return;
+  const missing = gamesLoaded ? gamesWithoutGenre().length : 0;
+  const running = Boolean(findingGenres && !findingGenres.stopped);
+  let status;
+  if (!gamesLoaded) status = 'Loading the backlog…';
+  else if (running) status = `Working… ${findingGenres.done} of ${findingGenres.total} done.`;
+  else if (findingGenres?.error) status = findingGenres.error;
+  else if (missing) status = `${missing} ${missing === 1 ? 'game has' : 'games have'} no genre. Click to find ${missing === 1 ? 'it' : 'them'}.`;
+  else status = 'Every game has a genre.';
+  findGenresButton.dataset.tip = `${FIND_GENRES_ABOUT}\n${status}`;
+  findGenresButton.setAttribute('aria-label', `${FIND_GENRES_ABOUT} ${status}`);
+  findGenresButton.setAttribute('aria-busy', String(running));
+  findGenresCount.hidden = !missing;
+  findGenresCount.textContent = String(missing);
 }
+
+findGenresButton.addEventListener('click', findGenres);
 
 async function findGenres() {
   if (findingGenres && !findingGenres.stopped) return;
+  if (!gamesLoaded || !gamesWithoutGenre().length) return;
   const version = loadVersion;
   const username = owner;
   const queue = gamesWithoutGenre().map(game => game.id);
@@ -270,8 +285,8 @@ async function findGenres() {
     if (version !== loadVersion) return;
     if (result.error || (result.game && !result.game.category)) {
       findingGenres.error = result.error
-        ? `Couldn't find genres: ${result.error.message}`
-        : "Gemini didn't answer · try again later";
+        ? `Stopped: ${result.error.message}`
+        : "Stopped: Gemini didn't answer. Try again later.";
       break;
     }
     // null: the game was removed or edited meanwhile; nothing to show.
@@ -673,7 +688,19 @@ function saveNewGame({ refocus }) {
       if (result.game.category !== game.category) showCategory(result.game);
       saveNote.textContent = 'Backlog saved';
     })
-    .catch(error => {
+    .catch(async error => {
+      // The server stores the game before asking Gemini for its genre, so a request
+      // that fails without a clear refusal (lost connection, a timeout while Gemini was
+      // slow) may still have saved it. Check before taking it off the list.
+      if (error.status !== 401 && !(error.status >= 400 && error.status < 500)) {
+        const stored = await findStoredGame(game.id);
+        if (stored) {
+          games = games.map(entry => entry.id === game.id ? stored : entry);
+          if (stored.category !== game.category) showCategory(stored);
+          saveNote.textContent = 'Backlog saved';
+          return;
+        }
+      }
       games = games.filter(entry => entry.id !== game.id);
       if (error.status === 401) {
         signInExpired();
@@ -682,6 +709,16 @@ function saveNewGame({ refocus }) {
       saveNote.textContent = `Could not add game: ${error.message}`;
       renderAndSlide();
     });
+}
+
+// The game as the server has it, or null if it isn't stored (or the server can't say).
+async function findStoredGame(id) {
+  try {
+    const result = await account.request('GET', null, `?user=${encodeURIComponent(owner)}`);
+    return (result.games || []).find(entry => entry.id === id) || null;
+  } catch {
+    return null;
+  }
 }
 
 function saveEdit({ refocus }) {

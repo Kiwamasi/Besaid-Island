@@ -474,6 +474,26 @@ async function categorizeGame(game, username) {
   return null;
 }
 
+// Puts Gemini's genre on a stored game, but only if it still has none: an edit made
+// while Gemini was answering is kept, and a game removed meanwhile isn't brought
+// back. Retries if the game changes between the read and the write. Returns the game
+// as stored afterwards, or null if it's gone.
+async function saveGenre(store, key, category) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const saved = await store.getWithMetadata(key, { type: 'json' });
+    if (!saved?.data) return null;
+    const game = withCurrentGenre(saved.data);
+    if (game.category) return game;
+    const categorized = { ...game, category };
+    const result = await store.set(key, JSON.stringify(categorized), {
+      metadata: { title: game.title },
+      onlyIfMatch: saved.etag
+    });
+    if (result.modified) return categorized;
+  }
+  return null;
+}
+
 // Several games of a series share one slot by ending in numbers split by slashes
 // ("Dark Souls 1/2/3"). Gemini is asked about the series name ("Dark Souls"), as
 // "1/2/3" isn't part of any real title. Anything else is sent as it is.
@@ -1104,13 +1124,7 @@ export default async (request, context) => {
       if (!game || game.category) return respond(request, 200, { game: game || null });
       const category = await categorizeGame(game, owner);
       if (category === null) return respond(request, 200, { game }); // Gemini unavailable; try again next time.
-      const categorized = { ...game, category };
-      // Don't save over the game if it was edited or removed while Gemini was answering.
-      const result = await store.set(key, JSON.stringify(categorized), {
-        metadata: { title: game.title },
-        onlyIfMatch: saved.etag
-      });
-      return respond(request, 200, { game: result.modified ? categorized : null });
+      return respond(request, 200, { game: await saveGenre(store, key, category) });
     }
 
     if (request.method === 'POST') {
@@ -1130,13 +1144,10 @@ export default async (request, context) => {
       // An edit keeps the time the game was first added.
       if (Number.isFinite(previous?.createdAt)) game.createdAt = previous.createdAt;
       if (!game.category && previous) game.category = previous.category || '';
-      // Only new games: an edit never asks Gemini, even for a game without a genre
-      // (Find genres does that).
-      if (!existing && !game.category && await isPremium(session.username)) {
-        const category = await categorizeGame(game, session.username);
-        if (category) game.category = category;
-      }
 
+      // The game is stored before Gemini is asked, so a slow or failed answer (or the
+      // page being closed while it waits) never loses it; at worst it has no genre
+      // until Find genres fills one in.
       await store.set(key, JSON.stringify(game), {
         metadata: { title: game.title }
       });
@@ -1147,6 +1158,13 @@ export default async (request, context) => {
       await updateRecent(list => existing
         ? list.map(entry => isEntry(entry) ? { ...entry, title: game.title } : entry)
         : [{ owner, id: game.id, title: game.title, createdAt: game.createdAt }, ...list.filter(entry => !isEntry(entry))]);
+
+      // Only new games: an edit never asks Gemini, even for a game without a genre
+      // (Find genres does that).
+      if (!existing && !game.category && await isPremium(session.username)) {
+        const category = await categorizeGame(game, session.username);
+        if (category) return respond(request, 201, { game: await saveGenre(store, key, category) || game });
+      }
       return respond(request, 201, { game });
     }
 

@@ -12,11 +12,12 @@
   margin: 0 auto;
 }
 
+/* The title, then the search box and the admin's Find genres button beside it. */
 .backlog-heading {
   display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 2rem;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1.25rem;
   padding: 0.6rem 0 1rem;
   border-bottom: 1px solid var(--site-line);
 }
@@ -27,6 +28,108 @@
   font-size: 1.8rem;
   font-weight: 400;
   line-height: 1.15;
+}
+
+.backlog-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Find genres: a small dark square with a Gemini-style sparkle. A badge counts the
+   games without a genre; the sparkle turns slowly while it's working. */
+.find-genres {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  border: 1px solid var(--site-line-strong);
+  border-radius: 6px;
+  padding: 0;
+  background: linear-gradient(145deg, #1f2430, #15181f);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.find-genres svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.find-genres:hover,
+.find-genres:focus-visible {
+  border-color: #9b72cb;
+  box-shadow: 0 0 0 1px rgba(155, 114, 203, 0.35), 0 0 12px rgba(79, 141, 247, 0.25);
+}
+
+.find-genres[aria-busy="true"] {
+  cursor: progress;
+}
+
+.find-genres[aria-busy="true"] svg {
+  animation: find-genres-spin 1.6s linear infinite;
+}
+
+@keyframes find-genres-spin {
+  to { transform: rotate(360deg); }
+}
+
+.find-genres-count {
+  position: absolute;
+  top: -0.4rem;
+  right: -0.45rem;
+  min-width: 1rem;
+  border-radius: 999px;
+  padding: 0 0.25rem;
+  background: #9b72cb;
+  color: #fff;
+  font-family: 'IBM Plex Sans', Arial, sans-serif;
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1rem;
+  text-align: center;
+}
+
+.find-genres-count[hidden] {
+  display: none;
+}
+
+/* The hover explanation (data-tip, kept up to date by js/backlog.js). */
+.find-genres::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  left: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: 16rem;
+  border: 1px solid var(--site-line-strong);
+  border-radius: 4px;
+  padding: 0.4rem 0.55rem;
+  background: #15181f;
+  color: var(--site-ink);
+  font-family: 'IBM Plex Sans', Arial, sans-serif;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  text-align: left;
+  white-space: pre-line;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.find-genres:hover::after,
+.find-genres:focus-visible::after {
+  opacity: 1;
+  transform: none;
+}
+
+/* Only the genre buttons are in this row, so it goes when there are none. */
+.backlog-controls:has(> .genre-filters[hidden]) {
+  display: none;
 }
 
 .backlog-controls {
@@ -101,23 +204,6 @@
   opacity: 0.7;
 }
 
-/* The admin's Find genres button: an action, not a filter, so it's dashed and sits
-   at the end of the row. */
-.genre-find {
-  margin-left: auto;
-  padding-inline: 0.55rem;
-  border-style: dashed;
-}
-
-.genre-find:disabled {
-  cursor: default;
-  opacity: 0.7;
-}
-
-.genre-find:disabled:hover {
-  border-color: var(--site-line-strong);
-  color: var(--site-muted);
-}
 
 .system-groups {
   display: grid;
@@ -439,8 +525,9 @@
 
 @media (max-width: 720px) {
   .backlog-main { padding: 1.25rem 1rem 2rem; }
-  .backlog-heading { align-items: flex-start; flex-direction: column; gap: 1.25rem; }
+  .backlog-heading { align-items: stretch; flex-direction: column; gap: 1rem; }
   .backlog-controls { align-items: stretch; flex-direction: column; }
+  .search-field { flex: 1; }
   .search-field input { width: 100%; }
   .game-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
