@@ -22,6 +22,10 @@ const list = document.getElementById('gameList');
 const emptyState = document.getElementById('emptyState');
 const emptyTitle = document.getElementById('emptyTitle');
 const searchInput = document.getElementById('searchInput');
+const searchClear = document.getElementById('searchClear');
+// The section the new game burst overlays live in, and the running ones: id -> overlay.
+const listSection = list.closest('.backlog-list-section');
+const bursts = new Map();
 const genreFilters = document.getElementById('genreFilters');
 const findGenresButton = document.getElementById('findGenres');
 const findGenresCount = document.getElementById('findGenresCount');
@@ -165,6 +169,7 @@ function matchesGenre(game, genre = genreFilter) {
 function render({ fadeIn = true } = {}) {
   list.classList.toggle('no-fade-in', !fadeIn);
   renderGenreFilters();
+  searchClear.hidden = !searchInput.value;
   const query = searchInput.value.trim().toLocaleLowerCase();
   const visibleGames = games.filter(game => matchesGenre(game)
     && `${game.title} ${game.platform} ${game.category || ''} ${game.note}`.toLocaleLowerCase().includes(query)
@@ -200,6 +205,7 @@ function render({ fadeIn = true } = {}) {
   }) : []));
   emptyState.hidden = !gamesLoaded || showSections;
   emptyTitle.textContent = games.length > 0 && visibleGames.length === 0 ? 'No matches' : 'No games yet';
+  placeBursts();
 
   // Keep typing where you were if the list is redrawn mid-draft.
   if (draft?.focus) list.querySelector(`.game-draft [name="${draft.focus}"]`)?.focus();
@@ -391,6 +397,8 @@ function showCategory({ id, category }) {
   const updated = { ...game, category };
   games = games.map(entry => entry === game ? updated : entry);
   renderGenreFilters();
+  // A first genre brings in the genre row, which moves the list down.
+  placeBursts();
   const slot = findSlot(id);
   if (!slot || slot.classList.contains('game-draft')) return;
   const focused = [...slot.querySelectorAll('button')].find(button => button === document.activeElement);
@@ -681,6 +689,9 @@ function saveNewGame({ refocus }) {
   renderAndSlide(draftPosition ? { [game.id]: draftPosition } : {});
   celebrateNewGame(game.id);
   if (refocus) refocusOpener(closing);
+  // Bring the new game to the middle of the screen (as near as the page allows).
+  // After the refocus, as focusing could otherwise jump the page and cut this short.
+  findSlot(game.id)?.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
 
   account.request('POST', { game })
     .then(result => {
@@ -737,9 +748,13 @@ function retryGenre(game) {
 
 // A just-added game shakes, glows in the trim colour, gets a sweep of light, and
 // throws off a ring of sparkles (the Find genres star) and glitter. The effect is an
-// overlay fixed over the card rather than inside it, so it can't upset the grid and
-// isn't clipped by it; its colours are all var(--site-accent), so it follows each
-// account's own colour. Skipped entirely with reduced motion.
+// overlay laid over the card rather than inside it, so it can't upset the grid, isn't
+// clipped by it, and survives the card being redrawn (a redraw would restart it).
+// It lives in the list section, so it scrolls with the card, and placeBursts moves it
+// back over the card whenever the list is redrawn or the page resizes. Its colours
+// are all var(--site-accent), so it follows each account's own colour. Skipped
+// entirely with reduced motion. (listSection and bursts are declared at the top, as
+// every render uses them.)
 const SPARKLE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" '
   + 'd="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z"/></svg>';
 const SPARKLE_COUNT = 18;
@@ -767,20 +782,56 @@ function pointOnEdge(t, w, h) {
   return { x: 0, y: h - along, nx: -1, ny: 0 };
 }
 
+// Where an element sits inside the list section, from layout alone. Unlike
+// getBoundingClientRect this ignores transforms, so a card that's still sliding or
+// fading in (a redraw) is measured where it's going to rest, not where it is now.
+function layoutBox(element) {
+  let left = 0;
+  let top = 0;
+  let node = element;
+  while (node && node !== listSection) {
+    left += node.offsetLeft;
+    top += node.offsetTop;
+    node = node.offsetParent;
+  }
+  if (!node) return null;
+  return { left, top, width: element.offsetWidth, height: element.offsetHeight };
+}
+
+// Lines a burst up with its game's card. Hidden while its game isn't shown (filtered
+// out, or removed).
+function placeBurst(id, burst) {
+  const slot = findSlot(id);
+  const box = slot && !slot.classList.contains('game-draft') && layoutBox(slot);
+  if (!box) {
+    burst.style.visibility = 'hidden';
+    return;
+  }
+  Object.assign(burst.style, {
+    visibility: '',
+    left: `${box.left}px`,
+    top: `${box.top}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`
+  });
+}
+
+function placeBursts() {
+  for (const [id, burst] of bursts) placeBurst(id, burst);
+}
+
 function celebrateNewGame(id) {
   if (reducedMotion.matches) return;
   // Once renderAndSlide's 220 ms slide has finished, so the shake doesn't fight it.
   setTimeout(() => {
     const slot = findSlot(id);
     if (!slot?.isConnected || slot.classList.contains('game-draft')) return;
-    const rect = slot.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
+    const rect = layoutBox(slot);
+    if (!rect?.width || !rect.height) return;
 
+    bursts.get(id)?.remove();
     const burst = createElement('div', 'add-burst');
     burst.setAttribute('aria-hidden', 'true');
-    Object.assign(burst.style, {
-      left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`
-    });
     burst.append(createElement('div', 'add-burst-shine'));
     for (let index = 0; index < SPARKLE_COUNT; index++) {
       const { x, y, nx, ny } = pointOnEdge((index + Math.random() * 0.7) / SPARKLE_COUNT, rect.width, rect.height);
@@ -798,12 +849,22 @@ function celebrateNewGame(id) {
         + ` --duration: ${Math.round(1300 + Math.random() * 760)}ms;`;
       burst.append(sparkle);
     }
-    document.body.append(burst);
-    playAnimation(slot, SHAKE, { duration: 1040, easing: 'ease-in-out' });
+    listSection.append(burst);
+    bursts.set(id, burst);
+    placeBurst(id, burst);
+    // The glow shakes with the card, so the ring stays on it.
+    const shake = { duration: 1040, easing: 'ease-in-out' };
+    playAnimation(slot, SHAKE, shake);
+    playAnimation(burst, SHAKE, shake);
     // The longest sparkle is done by about 2.6 s.
-    setTimeout(() => burst.remove(), 3000);
+    setTimeout(() => {
+      burst.remove();
+      if (bursts.get(id) === burst) bursts.delete(id);
+    }, 3000);
   }, 240);
 }
+
+window.addEventListener('resize', placeBursts);
 
 // The game as the server has it, or null if it isn't stored (or the server can't say).
 async function findStoredGame(id) {
@@ -863,6 +924,23 @@ function saveEdit({ refocus }) {
 // ---------- Wiring ----------
 
 searchInput.addEventListener('input', () => render());
+
+// The × in the filter box, and Escape while typing in it, clear the filter.
+function clearSearch() {
+  if (!searchInput.value) return;
+  searchInput.value = '';
+  render();
+}
+searchClear.addEventListener('click', () => {
+  clearSearch();
+  searchInput.focus();
+});
+searchInput.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && searchInput.value) {
+    event.preventDefault();
+    clearSearch();
+  }
+});
 
 document.addEventListener('site-account-change', () => {
   if (!canEdit()) draft = null;

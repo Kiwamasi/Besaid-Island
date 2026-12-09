@@ -1,6 +1,9 @@
 /* Backlog page. Shared colours, buttons, dialogs and form fields come from css/site.css. */
 
+/* overflow-x: clip keeps the new game burst's sparkles from widening the page (and
+   flashing a sideways scrollbar) next to a card at the screen's edge. */
 .backlog-main {
+  overflow-x: clip;
   padding: 1.5rem 2rem 3rem;
   background:
     radial-gradient(ellipse at 12% 4%, rgba(126, 139, 116, 0.12), transparent 38rem),
@@ -141,11 +144,17 @@
   border-bottom: 1px solid var(--site-line);
 }
 
+/* The × that clears the filter sits inside the box, at its right end. */
+.search-field {
+  position: relative;
+  display: block;
+}
+
 .search-field input {
   width: min(9.45rem, 18vw);
   border: 1px solid var(--site-line);
   border-radius: 3px;
-  padding: 0.45rem 0.6rem;
+  padding: 0.45rem 1.7rem 0.45rem 0.6rem;
   background: var(--site-field-bg);
   color: var(--site-ink);
   font-family: 'IBM Plex Sans', Arial, sans-serif;
@@ -154,6 +163,49 @@
 
 .search-field input::placeholder {
   color: var(--site-placeholder);
+}
+
+/* The browser's own clear button is replaced by .search-clear. */
+.search-field input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.search-clear {
+  position: absolute;
+  top: 50%;
+  right: 0.35rem;
+  display: grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: var(--site-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.search-clear svg {
+  width: 0.55rem;
+  height: 0.55rem;
+}
+
+.search-clear:hover {
+  background: var(--site-line);
+  color: var(--site-ink);
+}
+
+.search-clear[hidden] {
+  display: none;
+}
+
+.backlog-main .search-clear:focus-visible {
+  outline-offset: 1px;
 }
 
 /* Genre buttons next to the search box; the one that's on is filled in the trim colour. */
@@ -511,12 +563,17 @@
 }
 
 /* ---------- New game burst (celebrateNewGame in js/backlog.js) ----------
-   An overlay fixed over a just-added game: a glow ring and halo, a sweep of light
-   across the card, and sparkles thrown out from its edges. Every colour comes from
-   --site-accent, so it matches the account's trim colour. Each sparkle's position,
-   size, path, spin and timing are custom properties set by the script. */
+   An overlay laid over a just-added game, inside the list section so it scrolls with
+   the card: a glow ring and halo, a sweep of light across the card, and sparkles
+   thrown out from its edges. Every colour comes from --site-accent, so it matches the
+   account's trim colour. Each sparkle's position, size, path, spin and timing are
+   custom properties set by the script. */
+.backlog-list-section {
+  position: relative;
+}
+
 .add-burst {
-  position: fixed;
+  position: absolute;
   z-index: 30;
   pointer-events: none;
   border-radius: 2px;
