@@ -922,14 +922,6 @@
 /* Discord's own dark theme sizes and colours, so it looks as the post will, whatever
    the site colour. */
 
-.discord-preview {
-  margin-top: 0.7rem;
-}
-
-.discord-preview[hidden] {
-  display: none;
-}
-
 .discord-message {
   display: flex;
   gap: 16px;

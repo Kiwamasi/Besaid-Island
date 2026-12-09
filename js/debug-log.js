@@ -47,6 +47,8 @@
     if (call.startsWith('Octopus')) return 'Octopus';
     if (call.startsWith('Discord')) return 'Discord';
     if (call.startsWith('Gemini')) return 'Google';
+    if (call.startsWith('Spotify')) return 'Spotify';
+    if (call.startsWith('Letterboxd')) return 'Letterboxd';
     return 'Browser';
   }
 
@@ -63,6 +65,13 @@
     [/^\?energy-history/, "Fetched one day of the 5-minute history for the \"All\" tab. Doesn't ask Octopus."],
     [/^\?wattnick=status/, "Fetched the Discord bot's status and log. Doesn't ask Discord."],
     [/^\?wattnick/, "Fetched the Discord bot's settings, status and the servers it's in (asks Discord for those)."],
+    [/^\?letterboxd=feed/, "Fetched the Letterboxd feeds and what the bot makes of each entry (asks Letterboxd)."],
+    [/^\?letterboxd=preview/, 'Built the preview of a Letterboxd post (asks Letterboxd and Discord).'],
+    [/^\?letterboxd=blobs/, "Fetched the Letterboxd posts' settings, status and log as stored."],
+    [/^\?letterboxd/, "Fetched the Letterboxd posts' settings, status and posted log."],
+    [/^\?home-suite=playlists/, 'Fetched your Spotify playlists.'],
+    [/^\?home-suite=tracks/, "Fetched a page of a playlist's songs from Spotify."],
+    [/^\?home-suite/, 'Fetched the speakers and what they\'re playing from Spotify.'],
     [/^\?users/, 'Fetched the list of accounts.'],
     [/^\?profile=/, "Fetched a profile's details."],
     [/^\?user=/, "Fetched someone's backlog."],
@@ -71,6 +80,14 @@
     [/^debug$/, "Turned the scheduled job's debug logging on or off (on lasts an hour, renewed while open)."],
     [/^energy-settings$/, 'Paused or resumed the live readings.'],
     [/^wattnick-settings$/, 'Saved the Discord bot settings.'],
+    [/^letterboxd-settings$/, 'Saved the Letterboxd posts settings.'],
+    [/^letterboxd-remove$/, 'Took an entry out of the posted log, so it gets posted again.'],
+    [/^letterboxd-test$/, 'Posted the newest unposted Letterboxd review to Discord now.'],
+    [/^spotify-connect$/, 'Started connecting Spotify (asks where to send you to sign in).'],
+    [/^home-suite$/, 'Sent a playback command to a speaker through Spotify.'],
+    [/^delete-user$/, 'Deleted an account with its backlog and settings.'],
+    [/^update-user$/, "Changed an account's premium setting or colour."],
+    [/^clear-errors$/, 'Cleared the Stats page error list.'],
     [/^set-color$/, 'Saved your site colour.'],
     [/^categorize$/, 'Asked for a genre for a game (Gemini).'],
     [/^save game$/, 'Saved a game to the backlog.'],
@@ -87,10 +104,16 @@
     [/wattnick-settings$/, 'the Discord bot settings'],
     [/wattnick-status$/, "the Discord bot's status"],
     [/wattnick-log$/, "the Discord bot's log"],
+    [/letterboxd-settings$/, 'the Letterboxd posts settings'],
+    [/letterboxd-status$/, "the Letterboxd posts' status (feeds seen, last check)"],
+    [/letterboxd-log$/, 'the log of every Letterboxd entry posted'],
+    [/spotify-auth$/, 'the saved Spotify sign-in'],
+    [/spotify-speakers$/, 'the speakers Spotify has seen (kept while they sleep)'],
     [/debug-log/, 'this debug log'],
     [/\/energy$/, 'the saved electricity summary'],
     [/\/views$/, 'the page view counts'],
     [/\/errors$/, 'the error list'],
+    [/gemini-user-/, "an account's own Gemini usage counts"],
     [/gemini/, 'the Gemini usage counts'],
     [/\/recent$/, 'the recently added games'],
     [/settings-/, "an account's settings"],
@@ -112,6 +135,21 @@
     [/Discord PATCH .*\/members\//, 'Changed your nickname in a server.'],
     [/Discord GET .*\/members\//, 'Read your current name in a server (for Append).'],
     [/Discord GET \/users\/@me\/guilds/, 'Listed the servers the bot is in.'],
+    [/Discord GET \/users\/@me$/, "Read the bot's own name and picture (for the post preview)."],
+    [/Discord POST .*\/messages/, 'Posted a Letterboxd review to the Discord channel.'],
+    [/^Letterboxd GET/, "Fetched a Letterboxd account's RSS feed of reviews."],
+    [/^Spotify POST \/api\/token/, 'Signed in to Spotify (or renewed the sign-in, which lasts an hour).'],
+    [/^Spotify GET \/me\/player\/devices/, 'Listed the speakers Spotify can see.'],
+    [/^Spotify GET \/me\/player/, "Read what's playing and where."],
+    [/^Spotify GET \/me\/playlists/, 'Listed your playlists.'],
+    [/^Spotify GET \/me$/, 'Read your Spotify account (to tell your playlists from followed ones).'],
+    [/^Spotify GET \/playlists\//, "Fetched a page of a playlist's songs."],
+    [/^Spotify GET \/search/, 'Searched Spotify.'],
+    [/^Spotify PUT \/me\/player\/play/, 'Started or moved playback on a speaker.'],
+    [/^Spotify PUT \/me\/player\/pause/, 'Paused a speaker.'],
+    [/^Spotify PUT \/me\/player\/volume/, "Changed a speaker's volume."],
+    [/^Spotify PUT \/me\/player$/, 'Moved playback to another speaker.'],
+    [/^Spotify POST \/me\/player\//, 'Skipped to the next or previous song.'],
     [/^Gemini/, "Asked Google's Gemini for a game's genre."],
     [/^Local mock/, 'The local mock answered this in the browser; nothing went to Netlify.']
   ];

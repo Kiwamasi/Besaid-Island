@@ -177,6 +177,8 @@ async function finishSpotifyConnect(params) {
 
 // iat (when the session started) lets a session be told apart from a newer account
 // with the same name, made after the old one was deleted. See activeSession.
+// Sessions never expire, on purpose: one stops working only when its account is
+// deleted (or SESSION_SECRET changes, which signs everyone out).
 function createSession(username) {
   const payload = Buffer.from(JSON.stringify({ sub: username, iat: Date.now() })).toString('base64url');
   return `${payload}.${sign(payload)}`;
@@ -196,7 +198,6 @@ function getSession(request) {
   try {
     const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (typeof session.sub !== 'string') return null;
-    if (session.exp && session.exp <= Math.floor(Date.now() / 1000)) return null;
     const username = normalizeUsername(session.sub);
     return { username, isAdmin: username === ADMIN_USERNAME, iat: Number(session.iat) || 0 };
   } catch {
@@ -1045,7 +1046,7 @@ export default async (request, context) => {
       }
     }
 
-    // Sent by the admin panel's Letterboxd section: any of enabled, username, channelId,
+    // Sent by the admin panel's Letterboxd section: any of enabled, usernames, channelId,
     // includeWatches, checkMinutes and message. Answers with the saved settings.
     if (request.method === 'POST' && body?.action === 'letterboxd-settings') {
       if (!session.isAdmin) return respond(request, 403, { error: 'Only the admin can control the Discord bot' });
@@ -1114,7 +1115,7 @@ export default async (request, context) => {
     const prefix = backlogPrefix(session.username);
 
     // Backlogs are never given genres after the fact on their own. This is sent by the
-    // admin (the backlog page's Find genres button, or the Users page), one game at a
+    // admin (the backlog page's Find genres button, on anyone's backlog), one game at a
     // time and spaced out, to fill in genres for games Gemini hasn't answered for yet
     // (added before genres existed, or while Gemini was down) on a premium account's
     // backlog. The Gemini use counts for that account. A premium account can also ask

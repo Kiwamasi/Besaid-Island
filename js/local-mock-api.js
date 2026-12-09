@@ -172,9 +172,9 @@
   // Each pick counts as a call in the Stats page's Gemini usage.
   const MOCK_CATEGORIES = ['Action', 'Action RPG', 'Adventure', 'Platformer', 'Puzzle', 'RPG', 'Shooter', 'Souls-Like', 'Other'];
 
-  // Same shape as withCurrentGenre in netlify/functions/backlog.mjs: no noGenre flag,
-  // and "Simulation" shows as "Other".
-  function withoutRemovedGenre(game) {
+  // Same shape as withCurrentGenre in netlify/functions/backlog.mjs: no noGenre flag
+  // (left on games from before "Other" was a genre), and "Simulation" shows as "Other".
+  function withCurrentGenre(game) {
     const { noGenre, ...rest } = game;
     return /^(other|simulation)$/i.test(rest.category || '') ? { ...rest, category: 'Other' } : rest;
   }
@@ -541,7 +541,7 @@
       }
       const owner = url.searchParams.has('user') ? findAccount(url.searchParams.get('user')) : ADMIN_USERNAME;
       if (!owner) return json(404, { error: 'There is no account with that name' });
-      return json(200, { games: read(gamesKey(owner), []).map(withoutRemovedGenre), owner: { username: displayName(owner) }, user });
+      return json(200, { games: read(gamesKey(owner), []).map(withCurrentGenre), owner: { username: displayName(owner) }, user });
     }
 
     const session = sessionUser(options.headers);
@@ -654,8 +654,8 @@
     const games = read(key, []);
 
     if (method === 'POST' && body?.action === 'categorize') {
-      if (!session.isAdmin) return json(403, { error: 'Only the admin can fill in genres' });
       const owner = typeof body.username === 'string' ? findAccount(body.username) : session.account;
+      if (!session.isAdmin && owner !== session.account) return json(403, { error: 'Only the admin can fill in genres' });
       if (!owner) return json(404, { error: 'There is no account with that name' });
       if (!isPremium(owner)) return json(403, { error: 'Automatic genres need a premium account' });
       if (!validId(body.id)) return json(400, { error: 'Invalid game id' });
@@ -663,10 +663,9 @@
       const ownerGames = read(ownerKey, []);
       const index = ownerGames.findIndex(entry => entry.id === body.id);
       if (index === -1) return json(200, { game: null });
-      let game = withoutRemovedGenre(ownerGames[index]);
-      if (!game.category && !game.noGenre) {
-        const category = mockCategory(game.title, owner);
-        game = category ? { ...game, category } : { ...game, noGenre: true };
+      let game = withCurrentGenre(ownerGames[index]);
+      if (!game.category) {
+        game = { ...game, category: mockCategory(game.title, owner) };
         ownerGames[index] = game;
         localStorage.setItem(ownerKey, JSON.stringify(ownerGames));
       }
@@ -676,20 +675,15 @@
     if (method === 'POST') {
       const cleaned = cleanGame(body.game);
       if (!cleaned) return json(400, { error: 'Invalid game entry' });
-      const game = withoutRemovedGenre(cleaned);
+      const game = withCurrentGenre(cleaned);
       const index = games.findIndex(entry => entry.id === game.id);
       if (index === -1 && games.length >= MAX_GAMES) return json(413, { error: 'Backlog is full' });
-      const previous = games[index] && withoutRemovedGenre(games[index]);
+      const previous = games[index] && withCurrentGenre(games[index]);
       if (Number.isFinite(previous?.createdAt)) game.createdAt = previous.createdAt;
-      if (!game.category && !game.noGenre && previous) {
-        game.category = previous.category || '';
-        if (previous.noGenre) game.noGenre = true;
-      }
+      if (!game.category && previous) game.category = previous.category || '';
       // Only new games: an edit never asks Gemini, even for a game without a genre.
-      if (index === -1 && !game.category && !game.noGenre && isPremium(session.account)) {
-        const category = mockCategory(game.title, session.account);
-        if (category) game.category = category;
-        else game.noGenre = true;
+      if (index === -1 && !game.category && isPremium(session.account)) {
+        game.category = mockCategory(game.title, session.account);
       }
       if (index === -1) games.push(game);
       else games[index] = game;

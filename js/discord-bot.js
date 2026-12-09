@@ -58,11 +58,6 @@
       return;
     }
     if (shownVersion !== version) return;
-    // An older Netlify service doesn't know ?wattnick and answers with a backlog instead.
-    if (typeof panel.configured !== 'boolean') {
-      container.replaceChildren(html('p', 'profile-admin-note', 'The Netlify service is out of date: redeploy it (Netlify → Deploys → Trigger deploy).'));
-      return;
-    }
     if (!panel.configured) {
       container.replaceChildren(html('p', 'profile-admin-note',
         'Not set up yet: add DISCORD_BOT_TOKEN on Netlify (Site configuration → Environment variables), then redeploy.'));

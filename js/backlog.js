@@ -689,9 +689,8 @@ function saveNewGame({ refocus }) {
   renderAndSlide(draftPosition ? { [game.id]: draftPosition } : {});
   celebrateNewGame(game.id);
   if (refocus) refocusOpener(closing);
-  // Bring the new game to the middle of the screen (as near as the page allows).
   // After the refocus, as focusing could otherwise jump the page and cut this short.
-  findSlot(game.id)?.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+  scrollToGame(game.id);
 
   account.request('POST', { game })
     .then(result => {
@@ -796,6 +795,19 @@ function layoutBox(element) {
   }
   if (!node) return null;
   return { left, top, width: element.offsetWidth, height: element.offsetHeight };
+}
+
+// Brings a game to the middle of the screen, or as near as the page allows. Measured
+// with layoutBox, not scrollIntoView: a new game is still sliding from where it was
+// typed to its alphabetical place, and scrollIntoView aims at where it is mid-slide,
+// which is just where the page already was.
+function scrollToGame(id) {
+  const slot = findSlot(id);
+  const box = slot && layoutBox(slot);
+  if (!box) return;
+  const sectionTop = listSection.getBoundingClientRect().top + window.scrollY;
+  const top = sectionTop + box.top - (window.innerHeight - box.height) / 2;
+  window.scrollTo({ top: Math.max(0, top), behavior: reducedMotion.matches ? 'auto' : 'smooth' });
 }
 
 // Lines a burst up with its game's card. Hidden while its game isn't shown (filtered

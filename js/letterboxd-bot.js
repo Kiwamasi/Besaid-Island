@@ -177,11 +177,6 @@
       return;
     }
     if (shownVersion !== version) return;
-    // An older Netlify service doesn't know ?letterboxd and answers with a backlog instead.
-    if (typeof panel.configured !== 'boolean') {
-      container.replaceChildren(html('p', 'profile-admin-note', 'The Netlify service is out of date: redeploy it (Netlify → Deploys → Trigger deploy).'));
-      return;
-    }
     if (!panel.configured) {
       container.replaceChildren(html('p', 'profile-admin-note', 'Uses the Discord bot above, which isn’t set up yet.'));
       return;

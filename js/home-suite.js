@@ -686,10 +686,6 @@
     try {
       const answer = await account.request('GET', null, '?home-suite');
       if (shownVersion !== version) return;
-      // An older Netlify service doesn't know ?home-suite and answers with a backlog instead.
-      if (typeof answer.configured !== 'boolean') {
-        throw new Error('The Netlify service is out of date: redeploy it (Netlify → Deploys → Trigger deploy).');
-      }
       if (!answer.configured) {
         clearSpeakers();
         note.textContent = "Spotify isn't set up yet: add SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET on Netlify, then redeploy.";

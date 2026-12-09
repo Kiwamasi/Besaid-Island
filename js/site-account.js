@@ -410,6 +410,4 @@
   };
 
   checkSession();
-  // Old links pointed at backlog.html#account to open the sign-in dialog.
-  if (window.location.hash === '#account') openDialog();
 })();

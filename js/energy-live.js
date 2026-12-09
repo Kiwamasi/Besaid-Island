@@ -568,7 +568,6 @@
       try {
         const history = await loadHistory(date);
         if (current.stopped) return;
-        if (!Array.isArray(history?.days)) throw new Error('The Netlify service is out of date: redeploy it (Netlify → Deploys → Trigger deploy).');
         const updated = history.updatedAt !== current.historyUpdatedAt;
         // A new update can change any day near where it fetched, so start the cache again.
         if (updated) current.dayCache.clear();
@@ -613,8 +612,6 @@
         const live = await load();
         await historyUpdate;
         if (current.stopped || version !== current.version) return;
-        // An older Netlify service doesn't know ?energy-live and answers with a backlog instead.
-        if (!Array.isArray(live?.points)) throw new Error('The Netlify service is out of date: redeploy it (Netlify → Deploys → Trigger deploy).');
         // Still the run already shown, and the next one is due: the job is running late.
         // Not when it's further behind than that (Octopus paused or failing), when
         // asking again soon wouldn't find anything new.
