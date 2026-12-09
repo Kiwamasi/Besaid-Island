@@ -679,6 +679,7 @@ function saveNewGame({ refocus }) {
   saveNote.textContent = 'Saving…';
   // The new game takes the draft's place; the "+" slides along after it.
   renderAndSlide(draftPosition ? { [game.id]: draftPosition } : {});
+  celebrateNewGame(game.id);
   if (refocus) refocusOpener(closing);
 
   account.request('POST', { game })
@@ -687,6 +688,7 @@ function saveNewGame({ refocus }) {
       // The server may have picked a genre, or dropped one that isn't a genre any more.
       if (result.game.category !== game.category) showCategory(result.game);
       saveNote.textContent = 'Backlog saved';
+      retryGenre(result.game);
     })
     .catch(async error => {
       // The server stores the game before asking Gemini for its genre, so a request
@@ -698,6 +700,7 @@ function saveNewGame({ refocus }) {
           games = games.map(entry => entry.id === game.id ? stored : entry);
           if (stored.category !== game.category) showCategory(stored);
           saveNote.textContent = 'Backlog saved';
+          retryGenre(stored);
           return;
         }
       }
@@ -709,6 +712,97 @@ function saveNewGame({ refocus }) {
       saveNote.textContent = `Could not add game: ${error.message}`;
       renderAndSlide();
     });
+}
+
+// A new game on a premium backlog that came back without a genre (Gemini was busy or
+// slow) gets one more try, quietly, a little later. If that fails too, the admin's
+// Find genres button counts it.
+const GENRE_RETRY_MS = 15000;
+function retryGenre(game) {
+  if (game.category || !account.user?.isPremium || !canEdit()) return;
+  const version = loadVersion;
+  setTimeout(async () => {
+    const current = games.find(entry => entry.id === game.id);
+    if (version !== loadVersion || !current || current.category) return;
+    try {
+      const result = await account.request('POST', { action: 'categorize', username: owner, id: game.id });
+      if (version === loadVersion && result.game?.category) showCategory(result.game);
+    } catch {
+      // Left for Find genres.
+    }
+  }, GENRE_RETRY_MS);
+}
+
+// ---------- New game burst ----------
+
+// A just-added game shakes, glows in the trim colour, gets a sweep of light, and
+// throws off a ring of sparkles (the Find genres star) and glitter. The effect is an
+// overlay fixed over the card rather than inside it, so it can't upset the grid and
+// isn't clipped by it; its colours are all var(--site-accent), so it follows each
+// account's own colour. Skipped entirely with reduced motion.
+const SPARKLE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" '
+  + 'd="M12 2c.6 5.4 4.6 9.4 10 10-5.4.6-9.4 4.6-10 10-.6-5.4-4.6-9.4-10-10 5.4-.6 9.4-4.6 10-10z"/></svg>';
+const SPARKLE_COUNT = 18;
+const SHAKE = [
+  { transform: 'none' },
+  { transform: 'translateX(-3px) rotate(-0.9deg) scale(1.02)', offset: 0.14 },
+  { transform: 'translateX(3px) rotate(0.9deg) scale(1.02)', offset: 0.3 },
+  { transform: 'translateX(-2px) rotate(-0.5deg)', offset: 0.46 },
+  { transform: 'translateX(2px) rotate(0.3deg)', offset: 0.62 },
+  { transform: 'translateX(-1px)', offset: 0.78 },
+  { transform: 'none' }
+];
+
+// A point a fraction t (0–1) of the way round a w × h box's edge, clockwise from the
+// top-left, with the edge's outward direction (nx, ny). Even spacing round the edge
+// suits the wide, short cards better than angles from the centre would.
+function pointOnEdge(t, w, h) {
+  let along = t * 2 * (w + h);
+  if (along < w) return { x: along, y: 0, nx: 0, ny: -1 };
+  along -= w;
+  if (along < h) return { x: w, y: along, nx: 1, ny: 0 };
+  along -= h;
+  if (along < w) return { x: w - along, y: h, nx: 0, ny: 1 };
+  along -= w;
+  return { x: 0, y: h - along, nx: -1, ny: 0 };
+}
+
+function celebrateNewGame(id) {
+  if (reducedMotion.matches) return;
+  // Once renderAndSlide's 220 ms slide has finished, so the shake doesn't fight it.
+  setTimeout(() => {
+    const slot = findSlot(id);
+    if (!slot?.isConnected || slot.classList.contains('game-draft')) return;
+    const rect = slot.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const burst = createElement('div', 'add-burst');
+    burst.setAttribute('aria-hidden', 'true');
+    Object.assign(burst.style, {
+      left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`
+    });
+    burst.append(createElement('div', 'add-burst-shine'));
+    for (let index = 0; index < SPARKLE_COUNT; index++) {
+      const { x, y, nx, ny } = pointOnEdge((index + Math.random() * 0.7) / SPARKLE_COUNT, rect.width, rect.height);
+      // Mostly straight out from the edge, with a little drift along it.
+      const distance = 10 + Math.random() * 18;
+      const drift = (Math.random() - 0.5) * 16;
+      const dot = index % 3 === 2;
+      const sparkle = createElement('span', `add-sparkle${dot ? ' is-dot' : ''}${index % 2 ? ' is-light' : ''}`);
+      if (!dot) sparkle.innerHTML = SPARKLE_SVG;
+      const size = dot ? 2.5 + Math.random() * 2 : 7 + Math.random() * 7;
+      const spin = (Math.random() < 0.5 ? -1 : 1) * (60 + Math.random() * 70);
+      sparkle.style.cssText = `--x: ${x}px; --y: ${y}px; --size: ${size}px;`
+        + ` --dx: ${nx * distance - ny * drift}px; --dy: ${ny * distance + nx * drift}px;`
+        + ` --spin: ${spin}deg; --delay: ${Math.round(Math.random() * 480)}ms;`
+        + ` --duration: ${Math.round(1300 + Math.random() * 760)}ms;`;
+      burst.append(sparkle);
+    }
+    document.body.append(burst);
+    playAnimation(slot, SHAKE, { duration: 1040, easing: 'ease-in-out' });
+    // The longest sparkle is done by about 2.6 s.
+    setTimeout(() => burst.remove(), 3000);
+  }, 240);
 }
 
 // The game as the server has it, or null if it isn't stored (or the server can't say).

@@ -510,6 +510,111 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* ---------- New game burst (celebrateNewGame in js/backlog.js) ----------
+   An overlay fixed over a just-added game: a glow ring and halo, a sweep of light
+   across the card, and sparkles thrown out from its edges. Every colour comes from
+   --site-accent, so it matches the account's trim colour. Each sparkle's position,
+   size, path, spin and timing are custom properties set by the script. */
+.add-burst {
+  position: fixed;
+  z-index: 30;
+  pointer-events: none;
+  border-radius: 2px;
+  animation: add-burst-glow 2200ms ease-out both;
+}
+
+@keyframes add-burst-glow {
+  0% {
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--site-accent) 0%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--site-accent) 0%, transparent);
+  }
+  18% {
+    box-shadow:
+      0 0 0 1px var(--site-accent),
+      0 0 18px 3px color-mix(in srgb, var(--site-accent) 45%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 5px color-mix(in srgb, var(--site-accent) 0%, transparent),
+      0 0 30px 8px color-mix(in srgb, var(--site-accent) 0%, transparent);
+  }
+}
+
+.add-burst-shine {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.add-burst-shine::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(
+    100deg,
+    transparent,
+    color-mix(in srgb, var(--site-accent) 22%, transparent) 40%,
+    color-mix(in srgb, var(--site-accent) 30%, rgba(255, 255, 255, 0.35)) 50%,
+    color-mix(in srgb, var(--site-accent) 22%, transparent) 60%,
+    transparent
+  );
+  transform: translateX(-120%) skewX(-12deg);
+  animation: add-burst-shine 1640ms cubic-bezier(0.4, 0, 0.2, 1) 240ms both;
+}
+
+@keyframes add-burst-shine {
+  to { transform: translateX(360%) skewX(-12deg); }
+}
+
+.add-sparkle {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--size);
+  height: var(--size);
+  color: var(--site-accent);
+  opacity: 0;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--site-accent) 75%, transparent));
+  animation: add-sparkle var(--duration) cubic-bezier(0.2, 0.7, 0.3, 1) var(--delay) both;
+}
+
+/* Every other sparkle is a paler tint of the trim colour, for depth. */
+.add-sparkle.is-light {
+  color: color-mix(in srgb, var(--site-accent) 45%, #fff);
+}
+
+.add-sparkle svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Glitter: tiny round specks between the stars. */
+.add-sparkle.is-dot {
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@keyframes add-sparkle {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0) rotate(0deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--dx) * 0.45), calc(-50% + var(--dy) * 0.45)) scale(1) rotate(calc(var(--spin) * 0.4));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.25) rotate(var(--spin));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }

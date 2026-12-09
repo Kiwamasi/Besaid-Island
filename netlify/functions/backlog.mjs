@@ -66,9 +66,13 @@ const pacificDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Ang
 const GEMINI_MODELS = [process.env.GEMINI_MODEL, 'gemini-flash-latest', 'gemini-flash-lite-latest'].filter(Boolean);
 // How long to wait for Gemini to answer. Netlify stops a request after 60 seconds,
 // so all of the calls for one game have to finish inside GEMINI_TOTAL_MS; the backup
-// model is only tried if there's still time left.
-const GEMINI_TIMEOUT_MS = 30000;
-const GEMINI_TOTAL_MS = 50000;
+// model is only tried if there's still time left. The rest of the minute is kept for
+// the Blobs writes afterwards (usage counts, the genre itself): with a 50 s budget, a
+// busy model that hung until its timeout left too little, and Netlify stopped the
+// request before the genre was saved. A genre answer takes a second or two when
+// Google isn't overloaded.
+const GEMINI_TIMEOUT_MS = 15000;
+const GEMINI_TOTAL_MS = 35000;
 const GEMINI_MIN_TRY_MS = 5000;
 // After Google says a model is over its limit (HTTP 429), leave that model alone
 // for a while instead of spending more requests on errors.
@@ -413,22 +417,24 @@ function withCurrentGenre(game) {
   return isOther ? { ...rest, category: OTHER_GENRE } : rest;
 }
 
-// Returns one of GAME_CATEGORIES ("Other" if none fits), or null if Gemini isn't set
-// up or doesn't answer.
+// Asks Gemini for one of GAME_CATEGORIES ("Other" if none fits) and hands it to
+// keep(category), which saves it. Returns true once kept, or false if Gemini isn't
+// set up or doesn't answer.
 // Only the game's name is sent to Google, never its note or anything else.
-// Failures are logged to the Stats page errors, and the game is saved without a
-// genre so Find genres can try again later. A model failing is logged even when a
-// backup model then answers, so a change on Google's side shows up there.
-async function categorizeGame(game, username) {
+// Failures are logged to the Stats page errors, and the game stays without a genre
+// so Find genres (or the page's one retry) can try again later. A model failing is
+// logged even when a backup model then answers, so a change on Google's side shows up
+// there; that log is written after keep, so a slow answer never costs the genre.
+async function categorizeGame(game, username, keep) {
   if (!process.env.GEMINI_API_KEY) {
     await logGeminiError('GEMINI_API_KEY is not set');
-    return null;
+    return false;
   }
   const usage = await statsStore().get(GEMINI_USAGE_KEY, { type: 'json' }).catch(() => null);
   const models = GEMINI_MODELS.filter(model =>
     !(Date.now() - (usage?.limited?.[model] || 0) < GEMINI_COOLDOWN_MS));
   // Every model is cooling down after a 429; skip quietly, the backfill retries later.
-  if (!models.length) return null;
+  if (!models.length) return false;
 
   const started = Date.now();
   const timeLeft = () => Math.min(GEMINI_TIMEOUT_MS, GEMINI_TOTAL_MS - (Date.now() - started));
@@ -461,8 +467,10 @@ async function categorizeGame(game, username) {
         try { return JSON.parse(text).category; } catch { return null; }
       })();
       if (GAME_CATEGORIES.includes(category)) {
+        // Saved first: logging is the part that can wait if time runs short.
+        await keep(category);
         if (failures.length) await logGeminiError(`${failures.join('; ')} (answered by ${model} instead)`);
-        return category;
+        return true;
       }
       failures.push(`${model}: unexpected answer ${JSON.stringify(text.slice(0, 80))}`);
     } catch (error) {
@@ -471,7 +479,7 @@ async function categorizeGame(game, username) {
     }
   }
   await logGeminiError(failures.join('; '));
-  return null;
+  return false;
 }
 
 // Puts Gemini's genre on a stored game, but only if it still has none: an edit made
@@ -1109,10 +1117,14 @@ export default async (request, context) => {
     // admin (the backlog page's Find genres button, or the Users page), one game at a
     // time and spaced out, to fill in genres for games Gemini hasn't answered for yet
     // (added before genres existed, or while Gemini was down) on a premium account's
-    // backlog. The Gemini use counts for that account.
+    // backlog. The Gemini use counts for that account. A premium account can also ask
+    // for its own games: the backlog page tries once more by itself when a new game
+    // came back without a genre (Gemini busy), which is no more use than adding it.
     if (request.method === 'POST' && body?.action === 'categorize') {
-      if (!session.isAdmin) return respond(request, 403, { error: 'Only the admin can fill in genres' });
       const owner = typeof body.username === 'string' ? await findAccount(body.username) : session.username;
+      if (!session.isAdmin && owner !== session.username) {
+        return respond(request, 403, { error: 'Only the admin can fill in genres' });
+      }
       if (!owner) return respond(request, 404, { error: 'There is no account with that name' });
       if (!await isPremium(owner)) {
         return respond(request, 403, { error: 'Automatic genres need a premium account' });
@@ -1122,9 +1134,13 @@ export default async (request, context) => {
       const saved = await store.getWithMetadata(key, { type: 'json' });
       const game = saved?.data && withCurrentGenre(saved.data);
       if (!game || game.category) return respond(request, 200, { game: game || null });
-      const category = await categorizeGame(game, owner);
-      if (category === null) return respond(request, 200, { game }); // Gemini unavailable; try again next time.
-      return respond(request, 200, { game: await saveGenre(store, key, category) });
+      let kept = null;
+      const answered = await categorizeGame(game, owner, async (category) => {
+        kept = await saveGenre(store, key, category);
+      });
+      // Not answered: Gemini unavailable, the game comes back as it was; try again later.
+      // Answered: the game as stored now, or null if it was removed meanwhile.
+      return respond(request, 200, { game: answered ? kept : game });
     }
 
     if (request.method === 'POST') {
@@ -1161,11 +1177,13 @@ export default async (request, context) => {
 
       // Only new games: an edit never asks Gemini, even for a game without a genre
       // (Find genres does that).
+      let kept = null;
       if (!existing && !game.category && await isPremium(session.username)) {
-        const category = await categorizeGame(game, session.username);
-        if (category) return respond(request, 201, { game: await saveGenre(store, key, category) || game });
+        await categorizeGame(game, session.username, async (category) => {
+          kept = await saveGenre(store, key, category);
+        });
       }
-      return respond(request, 201, { game });
+      return respond(request, 201, { game: kept || game });
     }
 
     if (request.method === 'DELETE') {
