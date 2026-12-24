@@ -350,6 +350,18 @@
   white-space: nowrap;
 }
 
+/* The title links to YouTube gameplay but looks like plain text until it's hovered. */
+.game-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.game-title-link:hover,
+.game-title-link:focus-visible {
+  color: var(--trim-color);
+  text-decoration: underline;
+}
+
 /* Notes also stay on one line. A long note is cut off with "…" before the genre, so
    the genre always shows. */
 .game-entry-meta {

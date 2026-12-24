@@ -416,7 +416,14 @@ function createGameRow(game) {
   // Title and note can be cut off with "…", so hovering shows them in full.
   const noteLine = noteWithCategory(game);
   details.title = noteLine ? `${game.title}\n${noteLine}` : game.title;
-  details.append(createElement('h2', '', game.title));
+  // The name links to a YouTube search for its gameplay, in a new tab so the backlog stays open.
+  const heading = createElement('h2');
+  const link = createElement('a', 'game-title-link', game.title);
+  link.href = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${game.title} Gameplay`)}`;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  heading.append(link);
+  details.append(heading);
 
   if (game.category || game.note) {
     const meta = createElement('p', 'game-entry-meta');
