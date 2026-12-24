@@ -407,6 +407,47 @@ function showCategory({ id, category }) {
   if (focused) row.querySelector(`.${focused.classList[0]}`)?.focus();
 }
 
+// ---------- Title links ----------
+
+// Where clicking a game's name goes. The choice is just this browser's preference, so
+// it's kept in localStorage (wrapped, as storage can be blocked) and falls back to YouTube.
+const TITLE_LINKS = {
+  youtube: title => `https://www.youtube.com/results?search_query=${encodeURIComponent(`${title} Gameplay`)}`,
+  psprices: title => `https://psprices.com/region-gb/collection/lowest-prices-ever?q=${encodeURIComponent(title)}`,
+  psnprofiles: title => `https://psnprofiles.com/search/games?q=${encodeURIComponent(title)}`
+};
+const TITLE_LINK_KEY = 'backlog-title-link';
+const titleLinkButtons = [...document.querySelectorAll('.title-link-choice')];
+
+let titleLinkSite = 'youtube';
+try {
+  const saved = localStorage.getItem(TITLE_LINK_KEY);
+  if (TITLE_LINKS[saved]) titleLinkSite = saved;
+} catch { /* storage blocked: keep YouTube */ }
+
+function titleLinkFor(title) {
+  return TITLE_LINKS[titleLinkSite](title);
+}
+
+function showTitleLinkChoice() {
+  for (const button of titleLinkButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.site === titleLinkSite));
+  }
+}
+
+for (const button of titleLinkButtons) {
+  button.addEventListener('click', () => {
+    titleLinkSite = button.dataset.site;
+    try { localStorage.setItem(TITLE_LINK_KEY, titleLinkSite); } catch { /* not remembered */ }
+    showTitleLinkChoice();
+    // Retarget the names already on the page rather than redrawing the list.
+    for (const link of list.querySelectorAll('.game-title-link')) {
+      link.href = titleLinkFor(link.dataset.title);
+    }
+  });
+}
+showTitleLinkChoice();
+
 // ---------- Games ----------
 
 function createGameRow(game) {
@@ -416,10 +457,12 @@ function createGameRow(game) {
   // Title and note can be cut off with "…", so hovering shows them in full.
   const noteLine = noteWithCategory(game);
   details.title = noteLine ? `${game.title}\n${noteLine}` : game.title;
-  // The name links to a YouTube search for its gameplay, in a new tab so the backlog stays open.
+  // The name links to the site picked in the title-link buttons, in a new tab so the
+  // backlog stays open.
   const heading = createElement('h2');
   const link = createElement('a', 'game-title-link', game.title);
-  link.href = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${game.title} Gameplay`)}`;
+  link.href = titleLinkFor(game.title);
+  link.dataset.title = game.title;
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   heading.append(link);

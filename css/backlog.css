@@ -40,8 +40,10 @@
 }
 
 /* Find genres: a small dark square with a Gemini-style sparkle. A badge counts the
-   games without a genre; the sparkle turns slowly while it's working. */
-.find-genres {
+   games without a genre; the sparkle turns slowly while it's working. The title-link
+   buttons share the same square (.tool-button). */
+.find-genres,
+.tool-button {
   position: relative;
   display: grid;
   place-items: center;
@@ -56,15 +58,42 @@
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
-.find-genres svg {
+.find-genres svg,
+.tool-button svg {
   width: 1.15rem;
   height: 1.15rem;
 }
 
 .find-genres:hover,
-.find-genres:focus-visible {
+.find-genres:focus-visible,
+.tool-button:hover,
+.tool-button:focus-visible {
   border-color: #9b72cb;
   box-shadow: 0 0 0 1px rgba(155, 114, 203, 0.35), 0 0 12px rgba(79, 141, 247, 0.25);
+}
+
+/* Where game names link to: three squares, the picked one lit in the accent colour
+   and the others dimmed. */
+.title-links {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.title-link-choice[aria-pressed="false"] svg {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+  transition: opacity 160ms ease, filter 160ms ease;
+}
+
+.title-link-choice[aria-pressed="false"]:hover svg,
+.title-link-choice[aria-pressed="false"]:focus-visible svg {
+  opacity: 0.8;
+  filter: none;
+}
+
+.title-link-choice[aria-pressed="true"] {
+  border-color: var(--trim-color);
+  box-shadow: 0 0 0 1px var(--trim-color);
 }
 
 .find-genres[aria-busy="true"] {
@@ -100,7 +129,8 @@
 }
 
 /* The hover explanation (data-tip, kept up to date by js/backlog.js). */
-.find-genres::after {
+.find-genres::after,
+.tool-button::after {
   content: attr(data-tip);
   position: absolute;
   top: calc(100% + 0.45rem);
@@ -125,7 +155,9 @@
 }
 
 .find-genres:hover::after,
-.find-genres:focus-visible::after {
+.find-genres:focus-visible::after,
+.tool-button:hover::after,
+.tool-button:focus-visible::after {
   opacity: 1;
   transform: none;
 }
